@@ -1,19 +1,12 @@
 import React, { useState } from 'react';
-import { 
-  X, 
-  BookOpen, 
-  GraduationCap, 
-  UserCheck, 
-  Briefcase, 
-  CheckCircle2, 
-  FileSpreadsheet, 
-  Download, 
-  Printer, 
-  Layers, 
-  Award, 
-  HelpCircle,
-  Copy,
-  Check
+import {
+  X,
+  BookOpen,
+  GraduationCap,
+  UserCheck,
+  Briefcase,
+  Layers,
+  Video,
 } from 'lucide-react';
 
 interface ManualModalProps {
@@ -22,20 +15,9 @@ interface ManualModalProps {
 }
 
 export const ManualModal: React.FC<ManualModalProps> = ({ isOpen, onClose }) => {
-  const [activeRole, setActiveRole] = useState<'instructor' | 'aprendiz' | 'coordinador' | 'todos'>('todos');
-  const [copied, setCopied] = useState(false);
+  const [activeRole, setActiveRole] = useState<'instructor' | 'aprendiz' | 'coordinador' | 'video' | 'todos'>('todos');
 
   if (!isOpen) return null;
-
-  const handleCopyManual = () => {
-    // Read from the preloaded text or write to clipboard
-    const textToCopy = `MANUAL DE USUARIO Y GUÍA PEDAGÓGICA - SISTEMA INTELIGENTE DE ANÁLISIS DE LA DEMANDA
-Roles incluidos: Instructor, Aprendiz y Coordinador Académico.
-Ver archivo /manual o /manual.md en la raíz del proyecto para la versión completa en texto plano y Markdown.`;
-    navigator.clipboard.writeText(textToCopy);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm animate-fadeIn">
@@ -49,26 +31,24 @@ Ver archivo /manual o /manual.md en la raíz del proyecto para la versión compl
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="font-bold text-base text-white">
-                  Manual de Usuario y Guía Pedagógica
+                  Manual de Usuario y Guía Pedagógica SENA
                 </h3>
                 <span className="text-[10px] font-mono bg-sky-950 text-sky-300 border border-sky-800 px-2 py-0.5 rounded">
                   /manual.md en raíz
                 </span>
               </div>
               <p className="text-xs text-slate-300">
-                Guía de uso para Instructor, Aprendiz y Coordinador Académico
+                Guía para Instructor, Aprendiz, Coordinador y Guion de Video AP01_EV07
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
 
         {/* Role Selector Tabs */}
@@ -120,11 +100,43 @@ Ver archivo /manual o /manual.md en la raíz del proyecto para la versión compl
             <Briefcase className="w-3.5 h-3.5 text-indigo-500" />
             <span>Rol: Coordinador Académico</span>
           </button>
+
+          <button
+            onClick={() => setActiveRole('video')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+              activeRole === 'video'
+                ? 'bg-amber-700 text-white shadow-sm'
+                : 'bg-white text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <Video className="w-3.5 h-3.5 text-amber-600" />
+            <span>Guion de Video (AP01_EV07)</span>
+          </button>
         </div>
 
         {/* Modal Scrollable Content */}
         <div className="p-6 overflow-y-auto flex-1 space-y-6 text-xs sm:text-sm text-slate-800 leading-relaxed">
-          {/* General View */}
+          {activeRole === 'video' && (
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold text-amber-950 text-sm">
+                  <Video className="w-5 h-5 text-amber-700" />
+                  <span>GUION DE VIDEO SUSTENTACIÓN (AP01_EV07 · archivo /guion_video_AP01_EV07.md)</span>
+                </div>
+                <span className="font-mono text-[11px] bg-white px-2 py-0.5 rounded border border-amber-300 text-amber-900">
+                  5 – 7 min
+                </span>
+              </div>
+              <ol className="list-decimal list-inside space-y-2 text-slate-800">
+                <li><strong>Inicio (0:00-0:50):</strong> Presentar el proyecto, su objetivo y la muestra unificada de N=28 participantes reales (±18.5% margen de error).</li>
+                <li><strong>Cargar datos (0:50-1:40):</strong> Mostrar auditoría de limpieza (28 válidas, 0 vacías/duplicadas), preguntas abiertas vs. cerradas y recálculo en vivo con CSV/Excel.</li>
+                <li><strong>Tabulación y Gráficos (1:40-2:45):</strong> Explicar P1 de selección múltiple (ChatGPT 19/28 = 67.9%, Gemini 17/28 = 60.7%; personas vs. 73 menciones; "Todas"/"Solo esas" separadas) y P2 (27 en escala + 1 atípica = 28).</li>
+                <li><strong>Embudo, Índice Sintético y Fricción (2:45-4:00):</strong> Mostrar en Inicio el embudo (28/28, 96.4% uso activo, 35.7% diario, 32.1% impacto severo), NDS (55.4/100) y fricción ética (78.6%).</li>
+                <li><strong>Muestreo, Estadística, Segmentación y Demanda (4:00-5:00):</strong> Recorrer fórmulas SENA y demanda per cápita D = P × C diferenciando observado vs. estimado.</li>
+                <li><strong>TAM/SAM/SOM y Conclusiones (5:00-6:15):</strong> Explicar el margen de error ±18.5% de n=28, exportar el informe de 14 secciones y cerrar sin generalizaciones absolutas.</li>
+              </ol>
+            </div>
+          )}
           {(activeRole === 'todos' || activeRole === 'instructor') && (
             <div className="space-y-4">
               <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2">
@@ -133,24 +145,24 @@ Ver archivo /manual o /manual.md en la raíz del proyecto para la versión compl
                   <span>GUÍA PARA EL ROL DE INSTRUCTOR (Facilitador Metodológico)</span>
                 </div>
                 <p className="text-slate-700 text-xs text-justify">
-                  El instructor lidera la enseñanza del análisis cuantitativo y cualitativo de la demanda, supervisa la calidad muestral y valida la aplicación de los métodos de pronóstico.
+                  El instructor lidera el rigor estadístico, la limpieza de datos, el cálculo muestral, la interpretación de regresión y la validación de proyecciones de mercado en el marco de la formación SENA.
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 text-xs">
                   <div className="p-2.5 bg-white rounded-lg border border-blue-100 space-y-1">
-                    <strong className="text-blue-900 block font-semibold">1. Validación de Instrumentos:</strong>
-                    Enseñar a exportar el archivo CSV desde Google Forms sin alterar los encabezados originales.
+                    <strong className="text-blue-900 block font-semibold">1. Limpieza y Calidad (Cargar datos):</strong>
+                    Verificar la detección automática de filas vacías, duplicadas, celdas faltantes, respuestas atípicas y la clasificación de preguntas abiertas vs. cerradas.
                   </div>
                   <div className="p-2.5 bg-white rounded-lg border border-blue-100 space-y-1">
-                    <strong className="text-blue-900 block font-semibold">2. Control de Sumatorias Matemáticas:</strong>
-                    Verificar que la frecuencia relativa sume $\sum h_i = 1.0000$ y el porcentaje sume $100.0\%$.
+                    <strong className="text-blue-900 block font-semibold">2. Muestreo y Tabulación Matemática:</strong>
+                    Enseñar población finita, infinita y muestreo estratificado en <strong>Muestreo</strong>, y validar ∑fi = N, ∑hi = 1.0000, ∑% = 100%, Fi y %acum en <strong>Tabulación</strong>.
                   </div>
                   <div className="p-2.5 bg-white rounded-lg border border-blue-100 space-y-1">
-                    <strong className="text-blue-900 block font-semibold">3. Didáctica de Métodos de Pronóstico:</strong>
-                    Explicar por qué la <strong>Regresión Múltiple</strong> es el método más acertado frente al error del promedio simple.
+                    <strong className="text-blue-900 block font-semibold">3. Métodos Estadísticos y Correlación:</strong>
+                    Explicar promedios, promedios móviles (k períodos), mínimos cuadrados (Y = a + bX) y Pearson (r), diferenciando correlación de causalidad.
                   </div>
                   <div className="p-2.5 bg-white rounded-lg border border-blue-100 space-y-1">
-                    <strong className="text-blue-900 block font-semibold">4. Rúbrica de Evaluación:</strong>
-                    Exigir la presencia obligatoria de la <em>Advertencia Metodológica</em> en el informe final de los aprendices.
+                    <strong className="text-blue-900 block font-semibold">4. Evaluación del Informe de 14 Secciones:</strong>
+                    Revisar en <strong>Informe final</strong> la distinción entre respuestas observadas y proyecciones estimadas, junto con las fórmulas sustituidas.
                   </div>
                 </div>
               </div>
@@ -165,24 +177,24 @@ Ver archivo /manual o /manual.md en la raíz del proyecto para la versión compl
                   <span>GUÍA PARA EL ROL DE APRENDIZ (Investigador de Mercado)</span>
                 </div>
                 <p className="text-slate-700 text-xs text-justify">
-                  El aprendiz explora los datos de la encuesta, comprende las necesidades del usuario y genera su informe académico formal sin errores de cálculo manual.
+                  El aprendiz procesa encuestas reales de Google Forms o Excel (como la base de 28 registros incluida), calcula su tamaño de muestra, segmenta el mercado, estima la demanda y genera el informe completo.
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 text-xs">
                   <div className="p-2.5 bg-white rounded-lg border border-emerald-100 space-y-1">
-                    <strong className="text-emerald-900 block font-semibold">1. Exploración del Embudo de Demanda:</strong>
-                    Comprender la diferencia entre conocer una herramienta (96.3%) y usarla a diario (37.0%).
+                    <strong className="text-emerald-900 block font-semibold">1. Cálculo del Tamaño de Muestra:</strong>
+                    Ingresar N, nivel de confianza (Z), error (e), p, q y estratos en <strong>Muestreo</strong> para ver fórmula, sustitución y resultado paso a paso.
                   </div>
                   <div className="p-2.5 bg-white rounded-lg border border-emerald-100 space-y-1">
-                    <strong className="text-emerald-900 block font-semibold">2. Análisis de Respuestas Abiertas:</strong>
-                    Identificar las citas textuales clave sobre ahorro de tiempo de investigación y preparación de guías.
+                    <strong className="text-emerald-900 block font-semibold">2. Tablas, Gráficos y Segmentación:</strong>
+                    Consultar frecuencias acumuladas y clústeres temáticos reales en <strong>Tabulación</strong>, criterios en <strong>Segmentación</strong> y gráficos sincronizados en <strong>Gráficos</strong>.
                   </div>
                   <div className="p-2.5 bg-white rounded-lg border border-emerald-100 space-y-1">
-                    <strong className="text-emerald-900 block font-semibold">3. Simulación de Mercado (TAM / SAM / SOM):</strong>
-                    Mover los sliders para proyectar la demanda en una sede real (ej. 3,000 aprendices).
+                    <strong className="text-emerald-900 block font-semibold">3. Demanda y Proyecciones Reales:</strong>
+                    Calcular demanda per cápita (D = P × C) y demanda insatisfecha en <strong>Análisis de demanda</strong>, y usar tasa fija, variable o series históricas en <strong>Proyecciones</strong>.
                   </div>
                   <div className="p-2.5 bg-white rounded-lg border border-emerald-100 space-y-1">
-                    <strong className="text-emerald-900 block font-semibold">4. Entrega y Sustentación:</strong>
-                    Usar el botón «Imprimir / Guardar como PDF» o «Copiar en Markdown» para su informe de proyecto.
+                    <strong className="text-emerald-900 block font-semibold">4. Entrega Académica Completa:</strong>
+                    Exportar desde <strong>Informe final</strong> en Word (.doc), PDF/Impresión, Markdown o libro Excel (.xlsx) con las 14 secciones requeridas.
                   </div>
                 </div>
               </div>
@@ -197,66 +209,46 @@ Ver archivo /manual o /manual.md en la raíz del proyecto para la versión compl
                   <span>GUÍA PARA EL ROL DE COORDINADOR ACADÉMICO (Supervisión Estratégica)</span>
                 </div>
                 <p className="text-slate-700 text-xs text-justify">
-                  El coordinador toma decisiones de dotación institucional, evalúa la pertinencia tecnológica y lidera las políticas curriculares sobre ética y autenticidad.
+                  El coordinador audita indicadores institucionales, evalúa brechas entre oferta disponible y demanda potencial, y verifica que los proyectos formativos cumplan rigor estadístico y ético.
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 text-xs">
                   <div className="p-2.5 bg-white rounded-lg border border-indigo-100 space-y-1">
-                    <strong className="text-indigo-900 block font-semibold">1. Diagnóstico Institucional:</strong>
-                    Evaluar el Net Demand Score (76.8 pts) y la tasa de adopción para justificar recursos o licencias.
+                    <strong className="text-indigo-900 block font-semibold">1. Indicadores Dinámicos y Adopción:</strong>
+                    Supervisar en <strong>Inicio</strong> el porcentaje real de conocimiento/uso, uso frecuente, necesidad y fricción ética recalculados sobre la muestra activa.
                   </div>
                   <div className="p-2.5 bg-white rounded-lg border border-indigo-100 space-y-1">
-                    <strong className="text-indigo-900 block font-semibold">2. Mitigación de Fricciones Éticas:</strong>
-                    El 85.2% de alerta exige protocolos institucionales contra el plagio y fomento del pensamiento crítico.
+                    <strong className="text-indigo-900 block font-semibold">2. Cobertura y Demanda Insatisfecha:</strong>
+                    Contrastes de oferta vs. demanda potencial en <strong>Análisis de demanda</strong> para planificar infraestructura, capacitaciones y políticas éticas.
                   </div>
                   <div className="p-2.5 bg-white rounded-lg border border-indigo-100 space-y-1">
-                    <strong className="text-indigo-900 block font-semibold">3. Auditoría de Proyectos Formativos:</strong>
-                    Verificar que las proyecciones estudiantiles cuenten con base matemática y distinción entre muestra y mercado.
+                    <strong className="text-indigo-900 block font-semibold">3. Transparencia en Segmentación y Series:</strong>
+                    Verificar que el sistema declare honestamente cuando una variable demográfica o serie histórica no fue recolectada en la encuesta.
                   </div>
                   <div className="p-2.5 bg-white rounded-lg border border-indigo-100 space-y-1">
-                    <strong className="text-indigo-900 block font-semibold">4. Archivo y Trazabilidad:</strong>
-                    Descargar el libro de Excel consolidado con el botón «Exportar Todas las Tablas a Excel» para el repositorio.
+                    <strong className="text-indigo-900 block font-semibold">4. Repositorio y Acceso Móvil QR:</strong>
+                    Usar el botón <strong>Excel</strong> o <strong>Código QR</strong> para auditar y compartir resultados directamente en comités académicos.
                   </div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Quick Summary of the 10 Forecasting Methods */}
+          {/* Modules summary */}
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
             <h4 className="font-bold text-xs uppercase tracking-wider text-slate-800">
-              Resumen de Métodos de Pronóstico Evaluados:
+              Estructura de los 10 Módulos del Sistema:
             </h4>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border border-slate-300">
-                <thead className="bg-slate-200 font-bold text-slate-800">
-                  <tr>
-                    <th className="p-2 border border-slate-300">Método</th>
-                    <th className="p-2 border border-slate-300">Tipo</th>
-                    <th className="p-2 border border-slate-300 text-center">Score</th>
-                    <th className="p-2 border border-slate-300">Veredicto para la Encuesta</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  <tr className="bg-emerald-50 font-semibold">
-                    <td className="p-2 border border-slate-200">Regresión Lineal Múltiple</td>
-                    <td className="p-2 border border-slate-200">Causal</td>
-                    <td className="p-2 border border-slate-200 text-center font-mono text-emerald-800">98%</td>
-                    <td className="p-2 border border-slate-200">El más acertado para datos de corte transversal con múltiples atributos.</td>
-                  </tr>
-                  <tr className="bg-blue-50 font-semibold">
-                    <td className="p-2 border border-slate-200">Método de Holt (Suav. Doble)</td>
-                    <td className="p-2 border border-slate-200">Series Tendencia</td>
-                    <td className="p-2 border border-slate-200 text-center font-mono text-blue-800">94%</td>
-                    <td className="p-2 border border-slate-200">El más acertado para proyectar el horizonte temporal a 3 años.</td>
-                  </tr>
-                  <tr>
-                    <td className="p-2 border border-slate-200">Promedio Móvil Simple</td>
-                    <td className="p-2 border border-slate-200">Series Estacionarias</td>
-                    <td className="p-2 border border-slate-200 text-center font-mono text-rose-800">38%</td>
-                    <td className="p-2 border border-slate-200">Inadecuado: Asume serie plana e ignora la tendencia exponencial de IA.</td>
-                  </tr>
-                </tbody>
-              </table>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-700">
+              <div><strong>1. Inicio:</strong> KPIs dinámicos, embudo de demanda y QR móvil.</div>
+              <div><strong>2. Cargar datos:</strong> Importación CSV/Excel, limpieza y tipos de pregunta.</div>
+              <div><strong>3. Muestreo:</strong> Fórmulas finita, infinita y estratificada paso a paso.</div>
+              <div><strong>4. Tabulación:</strong> Tablas con fi, hi, %, Fi, %acum y clústeres reales.</div>
+              <div><strong>5. Estadística:</strong> Promedios, promedio móvil, mínimos cuadrados y Pearson.</div>
+              <div><strong>6. Segmentación:</strong> Variables reales disponibles y cruce frecuencia × necesidad.</div>
+              <div><strong>7. Gráficos:</strong> Barras, circular, dona, líneas, comparativo y tendencia.</div>
+              <div><strong>8. Análisis de demanda:</strong> Demanda per cápita D=P×C, oferta y FODA dinámico.</div>
+              <div><strong>9. Proyecciones:</strong> Tasa fija, tasas variables, series y taxonomía.</div>
+              <div><strong>10. Informe final:</strong> Documento académico de 14 secciones + Word/PDF/Excel.</div>
             </div>
           </div>
         </div>

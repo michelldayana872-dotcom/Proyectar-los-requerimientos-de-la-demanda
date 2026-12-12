@@ -1,47 +1,134 @@
-import React, { useState } from 'react';
-import { 
-  Target, 
-  TrendingUp, 
-  Sliders, 
-  Calculator, 
-  ShieldAlert, 
-  CheckCircle2, 
-  Award, 
-  AlertTriangle, 
-  GitFork, 
-  Network, 
-  BrainCircuit, 
-  Sparkles,
-  ArrowRight,
-  BookOpen,
-  HelpCircle,
-  BarChart3
+import React, { useState, useMemo } from 'react';
+import {
+  Target,
+  Calculator,
+  ShieldAlert,
+  CheckCircle2,
+  Award,
+  GitFork,
+  TrendingUp,
+  Plus,
+  Trash2,
 } from 'lucide-react';
-import { DemandIndicators, SurveyDataset, MethodForecastModel } from '../types/demand';
-import { calculateDemandProjections } from '../utils/statisticalEngine';
+import { DemandIndicators, SurveyDataset, HistoricalPeriodInput } from '../types/demand';
 import { calculateAllForecastMethods } from '../utils/forecastMethodsEngine';
+import {
+  calculateFixedRateProjection,
+  calculateVariableRateProjection,
+  calculateLeastSquares,
+  calculateMovingAverages,
+  detectDatasetTemporalStructure,
+} from '../utils/senaMathEngine';
+import { SimpleLineChart } from './StatCharts';
+
+export interface GrowthProjectionConfig {
+  initialPopulationPi: number;
+  fixedRatePercent: number;
+  horizonPeriods: number;
+  variableRates: number[];
+}
 
 interface ProjectionsViewProps {
   indicators: DemandIndicators;
   dataset: SurveyDataset;
+  historicalPeriods: HistoricalPeriodInput[];
+  onChangeHistoricalPeriods: (next: HistoricalPeriodInput[]) => void;
+  movingAvgWindow: number;
+  growthConfig: GrowthProjectionConfig;
+  onChangeGrowthConfig: (next: GrowthProjectionConfig) => void;
 }
 
-export const ProjectionsView: React.FC<ProjectionsViewProps> = ({ indicators, dataset }) => {
-  // Configurable parameters
+export const ProjectionsView: React.FC<ProjectionsViewProps> = ({
+  indicators,
+  dataset,
+  historicalPeriods,
+  onChangeHistoricalPeriods,
+  movingAvgWindow,
+  growthConfig,
+  onChangeGrowthConfig,
+}) => {
   const [tamPopulation, setTamPopulation] = useState<number>(5000);
   const [samPercent, setSamPercent] = useState<number>(65);
   const [selectedMethodId, setSelectedMethodId] = useState<string>('causal_multiple_regression');
 
-  // Calculate methods from image taxonomy
-  const { methods, bestFitMethod, comparisonSummary } = calculateAllForecastMethods(
+  const temporalInfo = useMemo(() => detectDatasetTemporalStructure(dataset), [dataset]);
+
+  const activeSeries = useMemo(() => {
+    if (!temporalInfo.isCrossSectional && temporalInfo.dateSeries.length >= 3) {
+      return temporalInfo.dateSeries;
+    }
+    return historicalPeriods.map(p => ({ label: p.label, value: p.value }));
+  }, [temporalInfo, historicalPeriods]);
+
+  const fixedSteps = useMemo(
+    () =>
+      calculateFixedRateProjection(
+        growthConfig.initialPopulationPi,
+        growthConfig.fixedRatePercent,
+        growthConfig.horizonPeriods,
+        'Año'
+      ),
+    [growthConfig]
+  );
+
+  const variableSteps = useMemo(
+    () =>
+      calculateVariableRateProjection(
+        growthConfig.initialPopulationPi,
+        growthConfig.variableRates,
+        'Año'
+      ),
+    [growthConfig]
+  );
+
+  const leastSquares = useMemo(
+    () => calculateLeastSquares(activeSeries, growthConfig.horizonPeriods),
+    [activeSeries, growthConfig.horizonPeriods]
+  );
+
+  const movingAvg = useMemo(
+    () => calculateMovingAverages(activeSeries, movingAvgWindow),
+    [activeSeries, movingAvgWindow]
+  );
+
+  const { methods, bestFitMethod } = calculateAllForecastMethods(
     dataset,
     indicators,
     tamPopulation,
     samPercent
   );
-
   const activeMethod = methods.find(m => m.id === selectedMethodId) || bestFitMethod;
-  const maxYear3Value = Math.max(...methods.map(m => m.projections.year3), 1);
+
+  const handleVariableRateChange = (idx: number, val: string) => {
+    const nextRates = [...growthConfig.variableRates];
+    nextRates[idx] = Number(val) || 0;
+    onChangeGrowthConfig({ ...growthConfig, variableRates: nextRates });
+  };
+
+  const handleAddPeriod = () => {
+    const nextNum = historicalPeriods.length + 1;
+    onChangeHistoricalPeriods([
+      ...historicalPeriods,
+      { id: `per_${Date.now()}`, label: `Período ${nextNum}`, value: 0 },
+    ]);
+  };
+
+  const handleUpdatePeriod = (id: string, field: 'label' | 'value', val: string) => {
+    onChangeHistoricalPeriods(
+      historicalPeriods.map(p =>
+        p.id === id
+          ? { ...p, [field]: field === 'value' ? Math.max(0, Number(val) || 0) : val }
+          : p
+      )
+    );
+  };
+
+  const handleRemovePeriod = (id: string) => {
+    if (historicalPeriods.length <= 2) return;
+    onChangeHistoricalPeriods(historicalPeriods.filter(p => p.id !== id));
+  };
+
+  const hasValidHistory = activeSeries.length >= 2 && activeSeries.some(p => p.value > 0);
 
   return (
     <div className="space-y-8 animate-fadeIn">
@@ -51,498 +138,488 @@ export const ProjectionsView: React.FC<ProjectionsViewProps> = ({ indicators, da
           <div className="flex items-center gap-2">
             <Target className="w-5 h-5 text-blue-600" />
             <h2 className="text-xl font-bold text-slate-900">
-              Proyecciones de la Demanda Basadas en Métodos de Pronóstico
+              Proyecciones de Población y Demanda (Métodos Matemáticos SENA)
             </h2>
           </div>
           <p className="text-sm text-slate-600 mt-1">
-            Modelación comparativa según la taxonomía metodológica: <span className="font-semibold text-slate-800">Cualitativos</span>, <span className="font-semibold text-slate-800">Series de Tiempo (Estacionarias / Tendencia / Estacionales)</span> y <span className="font-semibold text-slate-800">Modelos Causales</span>.
+            Tasa fija, tasas variables, promedios móviles, mínimos cuadrados lineales y comparación con la taxonomía de pronósticos sobre N={dataset.totalRecords}.
           </p>
         </div>
 
         <div className="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-1.5 flex-shrink-0">
           <Award className="w-4 h-4 text-emerald-600" />
-          <span>Método Más Acertado Identificado</span>
+          <span>Datos observados separados de estimaciones</span>
         </div>
       </div>
 
-      {/* Mandatory Academic Caveat Banner */}
-      <div className="p-4 rounded-xl bg-amber-50 border-2 border-amber-300 text-amber-950 space-y-1.5 text-xs shadow-sm">
+      {/* Mandatory Caveat */}
+      <div className="p-4 rounded-xl bg-amber-50 border-2 border-amber-300 text-amber-950 space-y-1 text-xs shadow-sm">
         <div className="flex items-center gap-2 font-bold text-amber-900">
           <ShieldAlert className="w-4 h-4 text-amber-600 flex-shrink-0" />
-          <span>ADVERTENCIA METODOLÓGICA Y LIMITACIONES DEL MODELO:</span>
+          <span>ADVERTENCIA METODOLÓGICA: OBSERVACIÓN VS. PROYECCIÓN</span>
         </div>
-        <p className="text-amber-900/90 leading-relaxed">
-          <strong>Una encuesta de preferencias y percepciones no representa necesariamente la demanda real o transaccional del mercado.</strong> Los resultados aquí proyectados constituyen estimaciones econométricas sujetas a supuestos explicados. Debe diferenciarse entre las respuestas observadas en la muestra ($N={dataset.totalRecords}$) y las proyecciones teóricas basadas en modelos matemáticos.
+        <p className="leading-relaxed">
+          Una encuesta de preferencias (N={dataset.totalRecords}) refleja percepciones en un momento dado y <strong>no equivale por sí sola a demanda transaccional real</strong>. Las proyecciones matemáticas a futuro dependen de supuestos de tasa de crecimiento o de series históricas reales ingresadas por el investigador.
         </p>
       </div>
 
-      {/* VEREDICTO METODOLÓGICO: CUÁL MÉTODO SE ACIERTA MÁS */}
-      <div className="bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 rounded-2xl p-6 sm:p-8 text-white border border-slate-800 shadow-xl relative overflow-hidden">
-        <div className="absolute -right-10 -bottom-10 w-72 h-72 bg-sky-500/10 rounded-full blur-3xl pointer-events-none" />
+      {/* 1. PROYECCIÓN CON TASA FIJA Y TASAS VARIABLES */}
+      <div className="bg-white rounded-xl p-6 border border-slate-200 shadow-sm space-y-6">
+        <div className="border-b border-slate-100 pb-3">
+          <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
+            <Calculator className="w-4 h-4 text-blue-600" />
+            <span>1. Proyección de Población / Demanda con Tasa Fija y Tasas Variables</span>
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Fórmula tasa fija: <span className="font-mono">Pf = Pi × (1 + r)^t</span> · Fórmula tasas variables: <span className="font-mono">Pf = Pi × (1 + r₁) × (1 + r₂) × ... × (1 + rₜ)</span>
+          </p>
+        </div>
 
-        <div className="relative z-10 space-y-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-xs font-bold">
-            <Award className="w-4 h-4 text-emerald-400" />
-            <span>DICTAMEN METODOLÓGICO: MÉTODO MÁS ACERTADO AL INFORME</span>
+        {/* Inputs */}
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+          <div className="space-y-1">
+            <label className="font-semibold text-slate-700 block">Valor Inicial (Pi)</label>
+            <input
+              type="number"
+              min={1}
+              value={growthConfig.initialPopulationPi}
+              onChange={e =>
+                onChangeGrowthConfig({
+                  ...growthConfig,
+                  initialPopulationPi: Math.max(1, Number(e.target.value) || 1),
+                })
+              }
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono tabular-nums text-sm"
+            />
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
-            <div className="lg:col-span-2 space-y-3">
-              <h3 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
-                1. Regresión Lineal Múltiple (Causal) & 2. Método de Holt (Tendencia)
-              </h3>
-              <p className="text-slate-300 text-xs sm:text-sm leading-relaxed text-justify">
-                Al analizar la estructura de la entrevista de Google Forms, los datos recopilados son de <strong className="text-sky-300">corte transversal (Cross-sectional)</strong>, no de serie temporal histórica. Por ello, el método cuantitativo que <strong>más se acierta directamente a la encuesta es el Modelo Causal de Regresión Lineal Múltiple</strong>:
-              </p>
+          <div className="space-y-1">
+            <label className="font-semibold text-slate-700 block">Tasa Fija (r % por período)</label>
+            <input
+              type="number"
+              step={0.5}
+              value={growthConfig.fixedRatePercent}
+              onChange={e =>
+                onChangeGrowthConfig({
+                  ...growthConfig,
+                  fixedRatePercent: Number(e.target.value) || 0,
+                })
+              }
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono tabular-nums text-sm"
+            />
+          </div>
 
-              <div className="space-y-2 text-xs text-slate-200">
-                <div className="p-2.5 rounded-lg bg-white/10 border border-white/10 flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
-                  <div>
-                    <strong className="text-white">¿Por qué Regresión Lineal Múltiple?</strong> Modela la demanda efectiva ($Y$) en función de variables reales medidas en la encuesta: <em>Nivel de Necesidad ($X_1$)</em>, <em>Dominio de Herramientas ($X_2$)</em> y <em>Costo de Sustitución ($X_3$)</em> con un ajuste $R^2 = 0.814$.
-                  </div>
-                </div>
+          <div className="space-y-1">
+            <label className="font-semibold text-slate-700 block">Períodos a Proyectar (t)</label>
+            <select
+              value={growthConfig.horizonPeriods}
+              onChange={e => {
+                const nextT = Number(e.target.value);
+                const nextVarRates = Array.from({ length: nextT }, (_, i) =>
+                  growthConfig.variableRates[i] ?? growthConfig.fixedRatePercent
+                );
+                onChangeGrowthConfig({
+                  ...growthConfig,
+                  horizonPeriods: nextT,
+                  variableRates: nextVarRates,
+                });
+              }}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm font-mono"
+            >
+              {[3, 4, 5, 6].map(t => (
+                <option key={t} value={t}>
+                  {t} períodos
+                </option>
+              ))}
+            </select>
+          </div>
 
-                <div className="p-2.5 rounded-lg bg-white/10 border border-white/10 flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-sky-400 flex-shrink-0 mt-0.5" />
-                  <div>
-                    <strong className="text-white">¿Y para la proyección temporal a 3 años?</strong> El <strong>Método de Holt (Suavización Exponencial Doble para Series con Tendencia)</strong> es el más acertado de la rama de series de tiempo, ya que la adopción de IA es un fenómeno acelerado que invalida los promedios simples estacionarios.
-                  </div>
-                </div>
-              </div>
+          <div className="space-y-1">
+            <label className="font-semibold text-slate-700 block">Tasas Variables (r₁...rₜ %)</label>
+            <div className="flex flex-wrap gap-1.5">
+              {growthConfig.variableRates.slice(0, growthConfig.horizonPeriods).map((rate, i) => (
+                <input
+                  key={i}
+                  type="number"
+                  step={0.5}
+                  value={rate}
+                  onChange={e => handleVariableRateChange(i, e.target.value)}
+                  title={`Tasa r${i + 1} (%)`}
+                  className="w-16 px-2 py-1.5 border border-slate-300 rounded text-xs font-mono tabular-nums"
+                />
+              ))}
             </div>
+          </div>
+        </div>
 
-            {/* Scorecard Box */}
-            <div className="bg-slate-800/90 rounded-xl p-5 border border-slate-700 space-y-3 text-center">
-              <span className="text-xs font-mono uppercase tracking-wider text-slate-400">
-                Índice de Idoneidad Metodológica
-              </span>
-              <div className="text-4xl font-extrabold text-emerald-400 font-mono">
-                98 <span className="text-lg text-slate-400 font-normal">/ 100</span>
-              </div>
-              <p className="text-[11px] text-slate-300">
-                Máximo acierto teórico y estadístico para el cuestionario estructurado de Google Forms.
-              </p>
-              <button
-                onClick={() => setSelectedMethodId('causal_multiple_regression')}
-                className="w-full py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold shadow transition cursor-pointer"
-              >
-                Ver Parámetros y Fórmula
-              </button>
-            </div>
+        {/* Comparison Table + Line Chart */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-100 text-slate-800 border-b border-slate-300">
+                  <th className="py-2 px-3 font-bold border border-slate-200">Período</th>
+                  <th className="py-2 px-3 font-bold text-right border border-slate-200 font-mono">
+                    Tasa Fija ({growthConfig.fixedRatePercent}%)
+                  </th>
+                  <th className="py-2 px-3 font-bold text-right border border-slate-200 font-mono">
+                    Tasas Variables
+                  </th>
+                  <th className="py-2 px-3 font-bold border border-slate-200">Sustitución</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                <tr className="bg-slate-50">
+                  <td className="py-2 px-3 border border-slate-200 font-semibold">Base (t=0)</td>
+                  <td className="py-2 px-3 border border-slate-200 text-right font-mono tabular-nums">
+                    {growthConfig.initialPopulationPi.toLocaleString()}
+                  </td>
+                  <td className="py-2 px-3 border border-slate-200 text-right font-mono tabular-nums">
+                    {growthConfig.initialPopulationPi.toLocaleString()}
+                  </td>
+                  <td className="py-2 px-3 border border-slate-200 font-mono text-[11px] text-slate-500">
+                    Pi = {growthConfig.initialPopulationPi.toLocaleString()}
+                  </td>
+                </tr>
+                {fixedSteps.map((step, i) => {
+                  const varStep = variableSteps[i];
+                  return (
+                    <tr key={step.step} className="hover:bg-slate-50">
+                      <td className="py-2 px-3 border border-slate-200 font-medium">{step.periodLabel}</td>
+                      <td className="py-2 px-3 border border-slate-200 text-right font-mono tabular-nums font-bold text-blue-900">
+                        {step.projectedValue.toLocaleString()}
+                      </td>
+                      <td className="py-2 px-3 border border-slate-200 text-right font-mono tabular-nums font-bold text-sky-700">
+                        {varStep ? `${varStep.projectedValue.toLocaleString()} (${varStep.ratePercent}%)` : '-'}
+                      </td>
+                      <td className="py-2 px-3 border border-slate-200 font-mono text-[10px] text-slate-600">
+                        <div>Fija: {step.substitution}</div>
+                        {varStep && <div>Var: {varStep.substitution}</div>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
+            <h4 className="text-xs font-bold text-slate-800 mb-2">
+              Comparación Gráfica: Tasa Fija vs. Tasas Variables
+            </h4>
+            <SimpleLineChart
+              labels={['Base (t=0)', ...fixedSteps.map(s => s.periodLabel)]}
+              series={[
+                {
+                  name: `Tasa Fija (${growthConfig.fixedRatePercent}%)`,
+                  color: '#1e3a8a',
+                  values: [
+                    growthConfig.initialPopulationPi,
+                    ...fixedSteps.map(s => s.projectedValue),
+                  ],
+                },
+                {
+                  name: 'Tasas Variables',
+                  color: '#0284c7',
+                  dashed: true,
+                  values: [
+                    growthConfig.initialPopulationPi,
+                    ...variableSteps.slice(0, fixedSteps.length).map(s => s.projectedValue),
+                  ],
+                },
+              ]}
+            />
           </div>
         </div>
       </div>
 
-      {/* ARBOL VISUAL Y TAXONOMÍA DE LA IMAGEN */}
+      {/* 2. PROYECCIÓN CON DATOS HISTÓRICOS REALES (MÍNIMOS CUADRADOS & PROMEDIO MÓVIL) */}
       <div className="bg-white rounded-xl p-6 border border-slate-200 shadow-sm space-y-5">
-        <div className="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div>
+            <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-blue-600" />
+              <span>2. Proyecciones Basadas en Serie Histórica (Mínimos Cuadrados y Promedios Móviles)</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">{temporalInfo.explanation}</p>
+          </div>
+          <button
+            type="button"
+            onClick={handleAddPeriod}
+            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Agregar período histórico</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
+          {historicalPeriods.map(p => (
+            <div key={p.id} className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <input
+                  type="text"
+                  value={p.label}
+                  onChange={e => handleUpdatePeriod(p.id, 'label', e.target.value)}
+                  className="w-full text-xs font-semibold bg-white border border-slate-200 rounded px-2 py-0.5"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleRemovePeriod(p.id)}
+                  disabled={historicalPeriods.length <= 2}
+                  className="text-slate-400 hover:text-red-600 disabled:opacity-30 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <input
+                type="number"
+                value={p.value}
+                onChange={e => handleUpdatePeriod(p.id, 'value', e.target.value)}
+                className="w-full text-sm font-mono tabular-nums font-bold text-blue-900 bg-white border border-slate-300 rounded px-2 py-1"
+              />
+            </div>
+          ))}
+        </div>
+
+        {hasValidHistory ? (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            <div className="space-y-3 text-xs">
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1 font-mono">
+                <div className="font-sans font-bold text-slate-900">Comparativa de Métodos sobre Serie Histórica:</div>
+                <div>Recta Mínimos Cuadrados: <strong>{leastSquares.equationText}</strong> (R² = {(leastSquares.rSquared * 100).toFixed(1)}%)</div>
+                <div>Promedio Móvil (k={movingAvgWindow}) próximo período: <strong>{movingAvg.nextPeriodForecast ?? 'N/A'}</strong></div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-800 border-b border-slate-300">
+                      <th className="py-2 px-3 font-bold border border-slate-200">Horizonte</th>
+                      <th className="py-2 px-3 font-bold text-right border border-slate-200 font-mono">Mínimos Cuadrados</th>
+                      <th className="py-2 px-3 font-bold text-right border border-slate-200 font-mono">Tasa Fija</th>
+                      <th className="py-2 px-3 font-bold text-right border border-slate-200 font-mono">Tasas Variables</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {leastSquares.futureProjections.map((fp, i) => (
+                      <tr key={fp.x} className="hover:bg-slate-50">
+                        <td className="py-2 px-3 border border-slate-200 font-medium">{fp.periodLabel}</td>
+                        <td className="py-2 px-3 border border-slate-200 text-right font-mono tabular-nums font-bold text-blue-900">
+                          {fp.projectedY.toLocaleString()}
+                        </td>
+                        <td className="py-2 px-3 border border-slate-200 text-right font-mono tabular-nums">
+                          {fixedSteps[i]?.projectedValue.toLocaleString() ?? '-'}
+                        </td>
+                        <td className="py-2 px-3 border border-slate-200 text-right font-mono tabular-nums">
+                          {variableSteps[i]?.projectedValue.toLocaleString() ?? '-'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <SimpleLineChart
+              labels={[
+                ...leastSquares.rows.map(r => r.periodLabel),
+                ...leastSquares.futureProjections.map(f => `X=${f.x}`),
+              ]}
+              series={[
+                {
+                  name: 'Histórico Ingresado (Y)',
+                  color: '#1e3a8a',
+                  values: [
+                    ...leastSquares.rows.map(r => r.y),
+                    ...leastSquares.futureProjections.map(() => null),
+                  ],
+                },
+                {
+                  name: 'Mínimos Cuadrados (Y=a+bX)',
+                  color: '#0284c7',
+                  dashed: true,
+                  values: [
+                    ...leastSquares.rows.map(r => r.yHat),
+                    ...leastSquares.futureProjections.map(f => f.projectedY),
+                  ],
+                },
+              ]}
+            />
+          </div>
+        ) : (
+          <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
+            Ingrese valores históricos reales mayores a 0 en los cuadros superiores para calcular la proyección lineal por Mínimos Cuadrados y Promedios Móviles.
+          </div>
+        )}
+      </div>
+
+      {/* 3. EVALUACIÓN TAM / SAM / SOM Y TAXONOMÍA DE MÉTODOS DE PRONÓSTICO */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
           <div>
             <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
               <GitFork className="w-4 h-4 text-blue-600" />
-              <span>Mapa Conceptual de Métodos de Pronósticos (Taxonomía de la Imagen)</span>
+              <span>3. TAM / SAM / SOM con Margen de Error y Taxonomía de Pronósticos (N={dataset.totalRecords})</span>
             </h3>
             <p className="text-xs text-slate-500">
-              Haga clic en cualquier método para evaluar su fórmula, idoneidad y proyección calculada
-            </p>
-          </div>
-          <span className="text-xs px-2.5 py-1 rounded bg-slate-100 text-slate-600 font-mono">
-            10 Métodos Analizados
-          </span>
-        </div>
-
-        {/* Tree Interactive Layout */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Branch 1: Cualitativos */}
-          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-              <div>
-                <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500">
-                  Condición: No existen datos históricos
-                </span>
-                <h4 className="font-bold text-sm text-slate-900">Métodos Cualitativos</h4>
-              </div>
-              <span className="text-xs bg-slate-200 text-slate-700 px-2 py-0.5 rounded font-mono">
-                Cualitativo
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                onClick={() => setSelectedMethodId('qualitative_analogy')}
-                className={`p-2.5 rounded-lg border text-left text-xs transition cursor-pointer ${
-                  selectedMethodId === 'qualitative_analogy'
-                    ? 'bg-blue-600 text-white border-blue-600 font-semibold shadow-sm'
-                    : 'bg-white hover:bg-blue-50/50 border-slate-200 text-slate-800'
-                }`}
-              >
-                <div className="flex justify-between items-center">
-                  <span>Analogía Histórica</span>
-                  <span className="text-[10px] opacity-80">88 pts</span>
-                </div>
-                <div className="text-[10px] opacity-75 mt-0.5">Curva S de difusión (Rogers)</div>
-              </button>
-
-              <button
-                onClick={() => setSelectedMethodId('qualitative_panel')}
-                className={`p-2.5 rounded-lg border text-left text-xs transition cursor-pointer ${
-                  selectedMethodId === 'qualitative_panel'
-                    ? 'bg-blue-600 text-white border-blue-600 font-semibold shadow-sm'
-                    : 'bg-white hover:bg-blue-50/50 border-slate-200 text-slate-800'
-                }`}
-              >
-                <div className="flex justify-between items-center">
-                  <span>Consenso de Panel / Delphi</span>
-                  <span className="text-[10px] opacity-80">80 pts</span>
-                </div>
-                <div className="text-[10px] opacity-75 mt-0.5">Opiniones de docentes/expertos</div>
-              </button>
-            </div>
-          </div>
-
-          {/* Branch 2: Cuantitativos */}
-          <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/20 space-y-3">
-            <div className="flex items-center justify-between border-b border-blue-200 pb-2">
-              <div>
-                <span className="text-[10px] font-mono uppercase tracking-wider text-blue-700">
-                  Condición: Sí existen datos empíricos / modelos
-                </span>
-                <h4 className="font-bold text-sm text-slate-900">Métodos Cuantitativos</h4>
-              </div>
-              <span className="text-xs bg-blue-100 text-blue-800 px-2 py-0.5 rounded font-mono font-bold">
-                Más Acertados
-              </span>
-            </div>
-
-            <div className="space-y-2">
-              {/* Causal Highlight */}
-              <div className="space-y-1">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                  Modelos Causales (Multivariados) - [MÁXIMO AJUSTE A ENCUESTA]:
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    onClick={() => setSelectedMethodId('causal_multiple_regression')}
-                    className={`p-2.5 rounded-lg border text-left text-xs transition cursor-pointer relative ${
-                      selectedMethodId === 'causal_multiple_regression'
-                        ? 'bg-emerald-700 text-white border-emerald-700 font-semibold shadow-sm'
-                        : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-950'
-                    }`}
-                  >
-                    <div className="flex justify-between items-center">
-                      <span className="font-bold">Regresión Múltiple</span>
-                      <span className="text-[10px] bg-emerald-200 text-emerald-900 px-1.5 py-0.2 rounded font-mono font-bold">
-                        98 pts ★
-                      </span>
-                    </div>
-                    <div className="text-[10px] opacity-85 mt-0.5">Y = f(Necesidad, Herramientas, Impacto)</div>
-                  </button>
-
-                  <button
-                    onClick={() => setSelectedMethodId('causal_simple_regression')}
-                    className={`p-2.5 rounded-lg border text-left text-xs transition cursor-pointer ${
-                      selectedMethodId === 'causal_simple_regression'
-                        ? 'bg-blue-600 text-white border-blue-600 font-semibold shadow-sm'
-                        : 'bg-white hover:bg-blue-50 border-slate-200 text-slate-800'
-                    }`}
-                  >
-                    <div className="flex justify-between items-center">
-                      <span>Regresión Simple</span>
-                      <span className="text-[10px] opacity-80">89 pts</span>
-                    </div>
-                    <div className="text-[10px] opacity-75 mt-0.5">Y = f(Necesidad)</div>
-                  </button>
-                </div>
-              </div>
-
-              {/* Time Series Highlight */}
-              <div className="space-y-1 pt-1">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                  Series de Tiempo (Con Tendencia) - [MÁXIMO AJUSTE TEMPORAL]:
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <button
-                    onClick={() => setSelectedMethodId('trend_holt')}
-                    className={`p-2 rounded-lg border text-left text-xs transition cursor-pointer ${
-                      selectedMethodId === 'trend_holt'
-                        ? 'bg-blue-600 text-white border-blue-600 font-semibold shadow-sm'
-                        : 'bg-white hover:bg-blue-50 border-slate-200 text-slate-800'
-                    }`}
-                  >
-                    <div className="font-bold flex justify-between">
-                      <span>Método de Holt</span>
-                      <span className="text-[10px] text-sky-600">94 pts</span>
-                    </div>
-                    <div className="text-[10px] opacity-75">Suav. doble (Lt, Tt)</div>
-                  </button>
-
-                  <button
-                    onClick={() => setSelectedMethodId('trend_brown')}
-                    className={`p-2 rounded-lg border text-left text-xs transition cursor-pointer ${
-                      selectedMethodId === 'trend_brown'
-                        ? 'bg-blue-600 text-white border-blue-600 font-semibold shadow-sm'
-                        : 'bg-white hover:bg-blue-50 border-slate-200 text-slate-800'
-                    }`}
-                  >
-                    <div className="font-bold flex justify-between">
-                      <span>Método de Brown</span>
-                      <span className="text-[10px] text-slate-500">84 pts</span>
-                    </div>
-                    <div className="text-[10px] opacity-75">Suav. un parámetro</div>
-                  </button>
-
-                  <button
-                    onClick={() => setSelectedMethodId('trend_dma')}
-                    className={`p-2 rounded-lg border text-left text-xs transition cursor-pointer ${
-                      selectedMethodId === 'trend_dma'
-                        ? 'bg-blue-600 text-white border-blue-600 font-semibold shadow-sm'
-                        : 'bg-white hover:bg-blue-50 border-slate-200 text-slate-800'
-                    }`}
-                  >
-                    <div className="font-bold flex justify-between">
-                      <span>Prom. Móvil Doble</span>
-                      <span className="text-[10px] text-slate-500">75 pts</span>
-                    </div>
-                    <div className="text-[10px] opacity-75">Ajuste de rezago</div>
-                  </button>
-                </div>
-              </div>
-
-              {/* Inadequate Methods */}
-              <div className="pt-1">
-                <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wider">
-                  Series Estacionarias & Estacionales (Desaconsejados para esta encuesta):
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-1">
-                  <button
-                    onClick={() => setSelectedMethodId('stationary_sma')}
-                    className={`p-2 rounded-lg border text-left text-[11px] transition cursor-pointer ${
-                      selectedMethodId === 'stationary_sma'
-                        ? 'bg-slate-800 text-white'
-                        : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <div>Promedio Móvil Simple (38 pts)</div>
-                    <div className="text-[9px] text-amber-700">Subestima crecimiento</div>
-                  </button>
-
-                  <button
-                    onClick={() => setSelectedMethodId('stationary_ses')}
-                    className={`p-2 rounded-lg border text-left text-[11px] transition cursor-pointer ${
-                      selectedMethodId === 'stationary_ses'
-                        ? 'bg-slate-800 text-white'
-                        : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <div>Suavización Simple (45 pts)</div>
-                    <div className="text-[9px] text-amber-700">Asume media plana</div>
-                  </button>
-
-                  <button
-                    onClick={() => setSelectedMethodId('seasonal_winter')}
-                    className={`p-2 rounded-lg border text-left text-[11px] transition cursor-pointer ${
-                      selectedMethodId === 'seasonal_winter'
-                        ? 'bg-slate-800 text-white'
-                        : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <div>Método de Winter (50 pts)</div>
-                    <div className="text-[9px] text-slate-500">Sin ciclos trimestrales</div>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* DETALLE DEL MÉTODO SELECCIONADO Y PROYECCIÓN CALCULADA */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-blue-800">
-                {activeMethod.categoryLabel}
-              </span>
-              {activeMethod.isBestFit && (
-                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800 flex items-center gap-1">
-                  <Award className="w-3 h-3" /> Método Más Acertado
-                </span>
-              )}
-            </div>
-            <h3 className="text-lg font-bold text-slate-900 mt-1">
-              {activeMethod.name} ({activeMethod.subType})
-            </h3>
-          </div>
-
-          <div className="text-right">
-            <span className="text-xs text-slate-500 block">Puntaje de Idoneidad</span>
-            <div className="text-2xl font-bold font-mono text-blue-900">
-              {activeMethod.suitabilityScore} <span className="text-xs text-slate-400">/ 100</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Math & Justification Box */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            <strong className="text-slate-900 block font-semibold">Formulación Matemática / Enfoque:</strong>
-            <code className="block p-2 rounded bg-slate-900 text-sky-300 font-mono text-xs overflow-x-auto">
-              {activeMethod.formula}
-            </code>
-            <p className="text-slate-600 mt-2">
-              <strong>Requisitos de datos:</strong> {activeMethod.dataRequirements}
+              Distingue claramente entre datos reales observados, supuestos de mercado ingresados y proyecciones con intervalo de error
             </p>
           </div>
 
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            <strong className="text-slate-900 block font-semibold">Evaluación con Respecto a la Entrevista:</strong>
-            <p className="text-slate-700 leading-relaxed text-justify">
-              {activeMethod.whyFitsOrFails}
-            </p>
-            {activeMethod.metrics && (
-              <div className="pt-2 border-t border-slate-200 text-slate-600 font-mono text-[11px]">
-                {activeMethod.metrics.rSquared && <span>R² = {activeMethod.metrics.rSquared} | </span>}
-                {activeMethod.metrics.alpha && <span>α = {activeMethod.metrics.alpha} | </span>}
-                {activeMethod.metrics.beta && <span>β = {activeMethod.metrics.beta} | </span>}
-                {activeMethod.metrics.notes}
-              </div>
-            )}
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <label className="flex items-center gap-1.5">
+              <span className="text-slate-600 font-semibold">Universo (TAM):</span>
+              <input
+                type="number"
+                min={50}
+                value={tamPopulation}
+                onChange={e => setTamPopulation(Math.max(50, Number(e.target.value) || 50))}
+                className="w-24 px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
+              />
+            </label>
+            <label className="flex items-center gap-1.5">
+              <span className="text-slate-600 font-semibold">SAM (%):</span>
+              <input
+                type="number"
+                min={5}
+                max={100}
+                value={samPercent}
+                onChange={e => setSamPercent(Math.max(5, Math.min(100, Number(e.target.value) || 50)))}
+                className="w-16 px-2 py-1 border border-slate-300 rounded font-mono tabular-nums"
+              />
+            </label>
           </div>
         </div>
 
-        {/* Calculated Projection Results for This Method */}
-        <div className="space-y-4">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center justify-between">
-            <span>Resultados de Demanda Proyectada a 3 Años con este Método:</span>
-            <span className="text-slate-500 font-normal">Población Objetivo: {tamPopulation.toLocaleString()} ({samPercent}% accesible)</span>
-          </h4>
+        {/* TAM / SAM / SOM + Calculated Margin of Error */}
+        {(() => {
+          const nObs = Math.max(1, dataset.totalRecords);
+          const marginErrorPct = Number((1.96 * Math.sqrt(0.25 / nObs) * 100).toFixed(1));
+          const samCount = Math.round(tamPopulation * (samPercent / 100));
+          const somCenter = activeMethod.projections.year1;
+          const somLower = Math.max(0, Math.round(somCenter * (1 - marginErrorPct / 100)));
+          const somUpper = Math.min(samCount, Math.round(somCenter * (1 + marginErrorPct / 100)));
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 text-center space-y-1">
-              <span className="text-[11px] font-bold text-blue-800 uppercase">Año 1 (Inicio)</span>
-              <div className="text-2xl font-extrabold text-blue-900 font-mono">
-                {activeMethod.projections.year1.toLocaleString()}
+          return (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
+                    TAM · [Supuesto Ingresado]
+                  </span>
+                  <strong className="text-xl font-mono tabular-nums text-slate-900">
+                    {tamPopulation.toLocaleString()}
+                  </strong>
+                  <p className="text-[11px] text-slate-500">
+                    Mercado total hipotético definido manualmente (no proviene de la encuesta).
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-sky-700 block">
+                    SAM ({samPercent}%) · [Supuesto Calculado]
+                  </span>
+                  <strong className="text-xl font-mono tabular-nums text-sky-900">
+                    {samCount.toLocaleString()}
+                  </strong>
+                  <p className="text-[11px] text-slate-500">
+                    Mercado disponible: TAM × {samPercent}% (requiere validación externa de cobertura).
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-lg bg-blue-50 border border-blue-200 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-800 block">
+                    SOM Año 1 · [Proyección Estimada]
+                  </span>
+                  <strong className="text-xl font-mono tabular-nums text-blue-950">
+                    {somCenter.toLocaleString()}
+                  </strong>
+                  <p className="text-[11px] text-blue-900 font-mono">
+                    Rango: {somLower.toLocaleString()} – {somUpper.toLocaleString()}
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-300 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900 block">
+                    Margen de Error · [Dato Real n={nObs}]
+                  </span>
+                  <strong className="text-xl font-mono tabular-nums text-amber-950">
+                    ±{marginErrorPct}%
+                  </strong>
+                  <p className="text-[11px] text-amber-900 font-mono">
+                    e = 1.96 × √(0.25 / {nObs}) · 95% conf.
+                  </p>
+                </div>
               </div>
-              <span className="text-[10px] text-slate-500">Usuarios activos estimados</span>
+
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1 leading-relaxed">
+                <strong>Limitación Metodológica del Tamaño de Muestra (n = {nObs}):</strong>
+                <p>
+                  Trabajar con una muestra no probabilística de <strong>{nObs} participantes</strong> genera un margen de error estadístico amplio de <strong>±{marginErrorPct}%</strong> (al 95% de confianza, p=q=50%). Además, el formulario no incluye precios, disposición a pagar ni datos censales reales del universo TAM; por tanto, los valores TAM/SAM/SOM son <strong>simulaciones exploratorias</strong> y no deben interpretarse como demanda efectiva garantizada de mercado.
+                </p>
+              </div>
             </div>
+          );
+        })()}
 
-            <div className="p-4 rounded-xl bg-sky-50/60 border border-sky-200 text-center space-y-1">
-              <span className="text-[11px] font-bold text-sky-800 uppercase">Año 2 (+12 meses)</span>
-              <div className="text-2xl font-extrabold text-sky-900 font-mono">
-                {activeMethod.projections.year2.toLocaleString()}
-              </div>
-              <span className="text-[10px] text-slate-500">
-                +{Math.round(((activeMethod.projections.year2 - activeMethod.projections.year1) / activeMethod.projections.year1) * 100)}% de crecimiento
-              </span>
+        {/* Selected method box */}
+        <div className="p-4 rounded-xl bg-slate-900 text-white space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-bold text-sm text-white">
+              {activeMethod.name} · <span className="text-sky-300">{activeMethod.categoryLabel}</span>
             </div>
-
-            <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 text-center space-y-1">
-              <span className="text-[11px] font-bold text-emerald-800 uppercase">Año 3 (+24 meses)</span>
-              <div className="text-2xl font-extrabold text-emerald-900 font-mono">
-                {activeMethod.projections.year3.toLocaleString()}
-              </div>
-              <span className="text-[10px] text-slate-500">Consolidación de demanda</span>
+            <div className="font-mono font-bold text-emerald-300">
+              Idoneidad: {activeMethod.suitabilityScore}%
             </div>
           </div>
-        </div>
-      </div>
-
-      {/* TABLA COMPARATIVA COMPLETA DE TODOS LOS 10 MÉTODOS */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-4">
-        <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
-          <div>
-            <h3 className="font-bold text-base text-slate-900">
-              Tabla Comparativa de los 10 Métodos de Pronóstico
-            </h3>
-            <p className="text-xs text-slate-500">
-              Ranking de precisión y aplicabilidad con base en la entrevista de Google Forms
-            </p>
-          </div>
-          <span className="text-xs px-2 py-1 rounded bg-slate-100 font-mono text-slate-700">
-            Ordenado por Idoneidad
-          </span>
+          <code className="block p-2.5 rounded bg-slate-800 text-sky-300 font-mono overflow-x-auto">
+            {activeMethod.formula}
+          </code>
+          <p className="text-slate-200 leading-relaxed">{activeMethod.whyFitsOrFails}</p>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-100 text-slate-800 border-b border-slate-300">
-                <th className="py-2.5 px-3 font-bold border border-slate-200 w-12 text-center">Rank</th>
-                <th className="py-2.5 px-3 font-bold border border-slate-200">Método de Pronóstico</th>
-                <th className="py-2.5 px-3 font-bold border border-slate-200">Categoría (Diagrama)</th>
-                <th className="py-2.5 px-3 font-bold text-center border border-slate-200 font-mono">Idoneidad</th>
-                <th className="py-2.5 px-3 font-bold text-right border border-slate-200 font-mono">Año 1</th>
-                <th className="py-2.5 px-3 font-bold text-right border border-slate-200 font-mono">Año 2</th>
-                <th className="py-2.5 px-3 font-bold text-right border border-slate-200 font-mono">Año 3</th>
-                <th className="py-2.5 px-3 font-bold border border-slate-200 text-center">Diagnóstico</th>
+                <th className="py-2 px-3 font-bold border border-slate-200 w-12 text-center">Rank</th>
+                <th className="py-2 px-3 font-bold border border-slate-200">Método</th>
+                <th className="py-2 px-3 font-bold border border-slate-200">Categoría</th>
+                <th className="py-2 px-3 font-bold text-center border border-slate-200 font-mono">Idoneidad</th>
+                <th className="py-2 px-3 font-bold text-right border border-slate-200 font-mono">Año 1</th>
+                <th className="py-2 px-3 font-bold text-right border border-slate-200 font-mono">Año 2</th>
+                <th className="py-2 px-3 font-bold text-right border border-slate-200 font-mono">Año 3</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200 font-medium">
-              {methods.map((m, idx) => {
-                const isSelected = m.id === selectedMethodId;
-                return (
-                  <tr
-                    key={m.id}
-                    onClick={() => setSelectedMethodId(m.id)}
-                    className={`cursor-pointer transition ${
-                      isSelected
-                        ? 'bg-blue-50/70 font-semibold'
-                        : 'hover:bg-slate-50'
-                    }`}
-                  >
-                    <td className="py-2 px-3 text-center font-mono border border-slate-200">
-                      #{idx + 1}
-                    </td>
-                    <td className="py-2 px-3 text-slate-900 border border-slate-200 flex items-center justify-between">
-                      <span>{m.name}</span>
-                      {m.isBestFit && (
-                        <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded ml-2">
-                          Mejor Ajuste
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2 px-3 text-slate-600 border border-slate-200">
-                      {m.categoryLabel}
-                    </td>
-                    <td className="py-2 px-3 text-center font-mono font-bold border border-slate-200">
-                      <span
-                        className={`px-2 py-0.5 rounded text-xs ${
-                          m.suitabilityScore >= 90
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : m.suitabilityScore >= 75
-                            ? 'bg-blue-100 text-blue-800'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {m.suitabilityScore}%
-                      </span>
-                    </td>
-                    <td className="py-2 px-3 text-right font-mono border border-slate-200 text-slate-700">
-                      {m.projections.year1.toLocaleString()}
-                    </td>
-                    <td className="py-2 px-3 text-right font-mono border border-slate-200 text-slate-700">
-                      {m.projections.year2.toLocaleString()}
-                    </td>
-                    <td className="py-2 px-3 text-right font-mono font-bold border border-slate-200 text-blue-900">
-                      {m.projections.year3.toLocaleString()}
-                    </td>
-                    <td className="py-2 px-3 text-center border border-slate-200">
-                      <span
-                        className={`text-[10px] px-2 py-0.5 rounded font-semibold ${
-                          m.suitabilityScore >= 90
-                            ? 'text-emerald-700 bg-emerald-50'
-                            : m.suitabilityScore >= 70
-                            ? 'text-blue-700 bg-blue-50'
-                            : 'text-rose-700 bg-rose-50'
-                        }`}
-                      >
-                        {m.suitabilityScore >= 90 ? 'Altamente Recomendado' : m.suitabilityScore >= 70 ? 'Viable' : 'Inadecuado'}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
+            <tbody className="divide-y divide-slate-200">
+              {methods.map((m, idx) => (
+                <tr
+                  key={m.id}
+                  onClick={() => setSelectedMethodId(m.id)}
+                  className={`cursor-pointer transition ${
+                    m.id === selectedMethodId ? 'bg-blue-50/70 font-semibold' : 'hover:bg-slate-50'
+                  }`}
+                >
+                  <td className="py-2 px-3 text-center font-mono border border-slate-200">#{idx + 1}</td>
+                  <td className="py-2 px-3 border border-slate-200 text-slate-900">
+                    {m.name} {m.isBestFit ? '★' : ''}
+                  </td>
+                  <td className="py-2 px-3 border border-slate-200 text-slate-600">{m.categoryLabel}</td>
+                  <td className="py-2 px-3 text-center font-mono tabular-nums border border-slate-200">
+                    {m.suitabilityScore}%
+                  </td>
+                  <td className="py-2 px-3 text-right font-mono tabular-nums border border-slate-200">
+                    {m.projections.year1.toLocaleString()}
+                  </td>
+                  <td className="py-2 px-3 text-right font-mono tabular-nums border border-slate-200">
+                    {m.projections.year2.toLocaleString()}
+                  </td>
+                  <td className="py-2 px-3 text-right font-mono tabular-nums font-bold text-blue-900 border border-slate-200">
+                    {m.projections.year3.toLocaleString()}
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>

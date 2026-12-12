@@ -1,33 +1,126 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Header, NavTab } from './components/Header';
 import { DashboardView } from './components/DashboardView';
 import { UploadView } from './components/UploadView';
+import { SamplingView, SamplingConfigState } from './components/SamplingView';
 import { TabulationView } from './components/TabulationView';
+import { StatisticsView } from './components/StatisticsView';
+import { SegmentationView } from './components/SegmentationView';
 import { ChartsView } from './components/ChartsView';
-import { DemandAnalysisView } from './components/DemandAnalysisView';
-import { ProjectionsView } from './components/ProjectionsView';
+import { DemandAnalysisView, DemandBalanceConfig } from './components/DemandAnalysisView';
+import { ProjectionsView, GrowthProjectionConfig } from './components/ProjectionsView';
 import { AcademicReportView } from './components/AcademicReportView';
 import { AIAssistantModal } from './components/AIAssistantModal';
 import { ManualModal } from './components/ManualModal';
+import { ShareQRModal } from './components/ShareQRModal';
 
 import { ATTACHED_SURVEY_CSV } from './data/surveyDataset';
-import { 
-  parseCSVString, 
-  calculateDemandIndicators, 
-  downloadAllTablesExcel 
+import {
+  parseCSVString,
+  processSurveyDataset,
+  calculateDemandIndicators,
+  downloadAllTablesExcel,
 } from './utils/statisticalEngine';
-import { SurveyDataset, ProcessedQuestion } from './types/demand';
+import {
+  getInitialTabFromUrl,
+  getSnapshotIdFromUrl,
+} from './utils/shareLink';
+import {
+  SurveyDataset,
+  ProcessedQuestion,
+  HistoricalPeriodInput,
+} from './types/demand';
+
+const INITIAL_SAMPLING_CONFIG: SamplingConfigState = {
+  populationKnown: true,
+  populationN: 1000,
+  confidenceLevel: 95,
+  zScore: 1.96,
+  marginErrorPercent: 5,
+  pPercent: 50,
+  useStratified: false,
+  strata: [
+    { id: 's1', name: 'Aprendices / Estudiantes', populationNh: 600 },
+    { id: 's2', name: 'Instructores / Docentes', populationNh: 250 },
+    { id: 's3', name: 'Administrativos / Otros', populationNh: 150 },
+  ],
+};
+
+// Zeroed by default so no fabricated historical series is presented as real survey data
+const INITIAL_HISTORICAL_PERIODS: HistoricalPeriodInput[] = [
+  { id: 'p1', label: 'Período 1', value: 0 },
+  { id: 'p2', label: 'Período 2', value: 0 },
+  { id: 'p3', label: 'Período 3', value: 0 },
+  { id: 'p4', label: 'Período 4', value: 0 },
+];
+
+const INITIAL_GROWTH_CONFIG: GrowthProjectionConfig = {
+  initialPopulationPi: 1000,
+  fixedRatePercent: 12,
+  horizonPeriods: 3,
+  variableRates: [10, 12, 15],
+};
+
+const INITIAL_BALANCE_CONFIG: DemandBalanceConfig = {
+  targetPopulationP: 1000,
+  perCapitaConsumptionC: 4,
+  availableSupply: 300,
+  projectedGrowthPercent: 12,
+};
 
 export default function App() {
   // Initialize with real attached survey responses
   const [dataset, setDataset] = useState<SurveyDataset>(() => {
     return parseCSVString(ATTACHED_SURVEY_CSV, 'Untitled_form__Responses__b74c237b.csv');
   });
+  const [isDefaultDataset, setIsDefaultDataset] = useState<boolean>(true);
 
-  const [activeTab, setActiveTab] = useState<NavTab>('inicio');
+  // Lifted academic configurations synced across Sampling, Statistics, Demand, Projections, and 14-section Report
+  const [samplingConfig, setSamplingConfig] = useState<SamplingConfigState>(INITIAL_SAMPLING_CONFIG);
+  const [historicalPeriods, setHistoricalPeriods] = useState<HistoricalPeriodInput[]>(
+    INITIAL_HISTORICAL_PERIODS
+  );
+  const [movingAvgWindow, setMovingAvgWindow] = useState<number>(3);
+  const [growthConfig, setGrowthConfig] = useState<GrowthProjectionConfig>(INITIAL_GROWTH_CONFIG);
+  const [balanceConfig, setBalanceConfig] = useState<DemandBalanceConfig>(INITIAL_BALANCE_CONFIG);
+
+  const [activeTab, setActiveTabState] = useState<NavTab>(() => getInitialTabFromUrl());
   const [isAIModalOpen, setIsAIModalOpen] = useState<boolean>(false);
   const [isManualOpen, setIsManualOpen] = useState<boolean>(false);
+  const [isShareQROpen, setIsShareQROpen] = useState<boolean>(false);
   const [aiTargetQuestion, setAiTargetQuestion] = useState<ProcessedQuestion | null>(null);
+
+  const setActiveTab = (tab: NavTab) => {
+    setActiveTabState(tab);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (tab === 'inicio') {
+        url.searchParams.delete('tab');
+      } else {
+        url.searchParams.set('tab', tab);
+      }
+      window.history.replaceState(null, '', url.toString());
+    }
+  };
+
+  // Load shared snapshot if opened from a custom QR link (?s=...)
+  useEffect(() => {
+    const snapshotId = getSnapshotIdFromUrl();
+    if (!snapshotId) return;
+
+    fetch(`/api/share-snapshot/${encodeURIComponent(snapshotId)}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (data?.success && Array.isArray(data.rawRows) && data.rawRows.length > 0) {
+          const loaded = processSurveyDataset(data.rawRows, data.fileName);
+          setDataset(loaded);
+          setIsDefaultDataset(false);
+        }
+      })
+      .catch(() => {
+        // Fallback silently to default dataset
+      });
+  }, []);
 
   // Dynamic indicators recalculation
   const indicators = useMemo(() => {
@@ -37,6 +130,7 @@ export default function App() {
   const handleResetData = () => {
     const original = parseCSVString(ATTACHED_SURVEY_CSV, 'Untitled_form__Responses__b74c237b.csv');
     setDataset(original);
+    setIsDefaultDataset(true);
   };
 
   const handleOpenGlobalAI = () => {
@@ -65,6 +159,7 @@ export default function App() {
         onResetData={handleResetData}
         onExportExcel={handleExportExcel}
         onOpenManual={() => setIsManualOpen(true)}
+        onOpenShareQR={() => setIsShareQROpen(true)}
       />
 
       {/* Main Content Viewport */}
@@ -75,6 +170,7 @@ export default function App() {
             dataset={dataset}
             setActiveTab={setActiveTab}
             onOpenAI={handleOpenGlobalAI}
+            onOpenShareQR={() => setIsShareQROpen(true)}
           />
         )}
 
@@ -83,8 +179,17 @@ export default function App() {
             dataset={dataset}
             onDatasetLoaded={newDs => {
               setDataset(newDs);
+              setIsDefaultDataset(false);
             }}
             setActiveTab={setActiveTab}
+          />
+        )}
+
+        {activeTab === 'muestreo' && (
+          <SamplingView
+            config={samplingConfig}
+            onChangeConfig={setSamplingConfig}
+            actualSurveyN={dataset.totalRecords}
           />
         )}
 
@@ -95,9 +200,24 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'estadistica' && (
+          <StatisticsView
+            dataset={dataset}
+            historicalPeriods={historicalPeriods}
+            onChangeHistoricalPeriods={setHistoricalPeriods}
+            movingAvgWindow={movingAvgWindow}
+            onChangeMovingAvgWindow={setMovingAvgWindow}
+          />
+        )}
+
+        {activeTab === 'segmentacion' && (
+          <SegmentationView dataset={dataset} />
+        )}
+
         {activeTab === 'graficos' && (
           <ChartsView
             dataset={dataset}
+            historicalPeriods={historicalPeriods}
             onOpenAIQuestion={handleOpenQuestionAI}
           />
         )}
@@ -106,19 +226,33 @@ export default function App() {
           <DemandAnalysisView
             dataset={dataset}
             indicators={indicators}
+            balanceConfig={balanceConfig}
+            onChangeBalanceConfig={setBalanceConfig}
             onOpenAI={handleOpenGlobalAI}
           />
         )}
 
         {activeTab === 'proyecciones' && (
-          <ProjectionsView indicators={indicators} dataset={dataset} />
+          <ProjectionsView
+            indicators={indicators}
+            dataset={dataset}
+            historicalPeriods={historicalPeriods}
+            onChangeHistoricalPeriods={setHistoricalPeriods}
+            movingAvgWindow={movingAvgWindow}
+            growthConfig={growthConfig}
+            onChangeGrowthConfig={setGrowthConfig}
+          />
         )}
 
         {activeTab === 'informe-final' && (
           <AcademicReportView
             dataset={dataset}
             indicators={indicators}
-            onOpenAI={handleOpenGlobalAI}
+            samplingConfig={samplingConfig}
+            historicalPeriods={historicalPeriods}
+            movingAvgWindow={movingAvgWindow}
+            growthConfig={growthConfig}
+            balanceConfig={balanceConfig}
           />
         )}
       </main>
@@ -131,17 +265,17 @@ export default function App() {
               Sistema Inteligente de Análisis de la Demanda
             </span>
             <span>·</span>
-            <span>Estudio de Mercado & Google Forms Analytics</span>
+            <span>SENA · Estadística, Mercados y Google Forms Analytics</span>
           </div>
 
-          <div className="flex items-center gap-4 text-slate-500">
+          <div className="flex flex-wrap items-center gap-4 text-slate-500">
             <span>Muestra activa: {dataset.totalRecords} participantes</span>
             <span>·</span>
             <button
               onClick={() => setActiveTab('informe-final')}
               className="text-sky-400 hover:text-sky-300 font-medium cursor-pointer"
             >
-              Generar Informe
+              Informe 14 Secciones
             </button>
             <span>·</span>
             <button
@@ -156,6 +290,13 @@ export default function App() {
               className="text-sky-300 hover:text-white font-medium cursor-pointer"
             >
               Manual de Usuario
+            </button>
+            <span>·</span>
+            <button
+              onClick={() => setIsShareQROpen(true)}
+              className="text-emerald-300 hover:text-white font-medium cursor-pointer"
+            >
+              Código QR
             </button>
           </div>
         </div>
@@ -173,6 +314,15 @@ export default function App() {
       <ManualModal
         isOpen={isManualOpen}
         onClose={() => setIsManualOpen(false)}
+      />
+
+      {/* QR Code & Mobile Share Link Modal */}
+      <ShareQRModal
+        isOpen={isShareQROpen}
+        onClose={() => setIsShareQROpen(false)}
+        currentTab={activeTab}
+        dataset={dataset}
+        isDefaultDataset={isDefaultDataset}
       />
     </div>
   );

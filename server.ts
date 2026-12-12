@@ -1,5 +1,7 @@
 import express from 'express';
 import path from 'path';
+import crypto from 'crypto';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
@@ -10,10 +12,33 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const port = process.env.PORT || 3000;
+const port = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
+
+// Temporary snapshot store for sharing custom uploaded CSV/Excel datasets via QR link
+const SNAPSHOT_FILE = '/tmp/siad-shared-snapshots.json';
+const sharedSnapshots = new Map<string, { fileName: string; rawRows: Record<string, string>[]; createdAt: string }>();
+
+try {
+  if (fs.existsSync(SNAPSHOT_FILE)) {
+    const raw = fs.readFileSync(SNAPSHOT_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as Record<string, { fileName: string; rawRows: Record<string, string>[]; createdAt: string }>;
+    Object.entries(parsed).forEach(([k, v]) => sharedSnapshots.set(k, v));
+  }
+} catch {
+  // Ignore cache read error
+}
+
+function persistSnapshots() {
+  try {
+    const obj = Object.fromEntries(sharedSnapshots.entries());
+    fs.writeFileSync(SNAPSHOT_FILE, JSON.stringify(obj));
+  } catch {
+    // Ignore disk persistence error
+  }
+}
 
 // Initialize Gemini Client
 const apiKey = process.env.GEMINI_API_KEY;
@@ -28,6 +53,40 @@ if (apiKey) {
     },
   });
 }
+
+// API endpoint to save a custom dataset snapshot for QR/link sharing
+app.post('/api/share-snapshot', (req, res) => {
+  try {
+    const { fileName, rawRows } = req.body;
+    if (!Array.isArray(rawRows) || rawRows.length === 0) {
+      return res.status(400).json({ error: 'No hay filas de datos válidas para compartir.' });
+    }
+    const id = crypto.randomBytes(4).toString('hex');
+    sharedSnapshots.set(id, {
+      fileName: typeof fileName === 'string' && fileName ? fileName : 'Encuesta_Compartida.csv',
+      rawRows,
+      createdAt: new Date().toISOString(),
+    });
+    // Keep up to 50 recent snapshots
+    if (sharedSnapshots.size > 50) {
+      const oldestKey = sharedSnapshots.keys().next().value;
+      if (oldestKey) sharedSnapshots.delete(oldestKey);
+    }
+    persistSnapshots();
+    return res.json({ success: true, id });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Error al guardar enlace compartido.' });
+  }
+});
+
+// API endpoint to retrieve a shared dataset snapshot
+app.get('/api/share-snapshot/:id', (req, res) => {
+  const snapshot = sharedSnapshots.get(req.params.id);
+  if (!snapshot) {
+    return res.status(404).json({ error: 'El enlace compartido no se encontró o expiró.' });
+  }
+  return res.json({ success: true, ...snapshot });
+});
 
 // API endpoint for Gemini-powered Demand Analysis
 app.post('/api/ai-analyze', async (req, res) => {
@@ -101,12 +160,15 @@ async function startServer() {
     // Serve static files in production
     app.use(express.static(path.resolve(__dirname, 'dist')));
     app.get('*', (req, res) => {
+      if (req.path.startsWith('/api')) {
+        return res.status(404).json({ error: 'Endpoint not found' });
+      }
       res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
     });
   }
 
-  app.listen(port, () => {
-    console.log(`Server listening on port ${port} (${isDev ? 'development' : 'production'})`);
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`Server listening on http://0.0.0.0:${port} (${isDev ? 'development' : 'production'})`);
   });
 }
 

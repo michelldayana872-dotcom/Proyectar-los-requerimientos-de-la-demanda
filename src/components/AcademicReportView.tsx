@@ -1,336 +1,647 @@
-import React, { useState } from 'react';
-import { 
-  FileText, 
-  Printer, 
-  Download, 
-  Copy, 
-  Check, 
-  FileSpreadsheet, 
-  BookOpen, 
-  ShieldAlert, 
-  Award,
-  Sparkles
+import React, { useState, useMemo, useRef } from 'react';
+import {
+  Printer,
+  Copy,
+  Check,
+  FileSpreadsheet,
+  BookOpen,
+  FileText,
+  Smartphone,
 } from 'lucide-react';
-import { SurveyDataset, DemandIndicators } from '../types/demand';
+import { SurveyDataset, DemandIndicators, HistoricalPeriodInput } from '../types/demand';
 import { downloadAllTablesExcel } from '../utils/statisticalEngine';
-import { SimpleBarChart, SimpleDoughnutChart } from './StatCharts';
+import {
+  calculateSampleSize,
+  extractSurveyNumericVariables,
+  calculateDescriptiveStats,
+  calculateMovingAverages,
+  calculateLeastSquares,
+  calculatePearsonCorrelation,
+  calculateFixedRateProjection,
+  calculateVariableRateProjection,
+  analyzeMarketSegmentation,
+} from '../utils/senaMathEngine';
+import { SimpleBarChart, SimpleLineChart } from './StatCharts';
+import { QRCodeDisplay } from './QRCodeDisplay';
+import { resolveMobileBaseUrl, buildShareUrl } from '../utils/shareLink';
+import { SamplingConfigState } from './SamplingView';
+import { DemandBalanceConfig } from './DemandAnalysisView';
+import { GrowthProjectionConfig } from './ProjectionsView';
 
 interface AcademicReportViewProps {
   dataset: SurveyDataset;
   indicators: DemandIndicators;
-  onOpenAI: () => void;
+  samplingConfig: SamplingConfigState;
+  historicalPeriods: HistoricalPeriodInput[];
+  movingAvgWindow: number;
+  growthConfig: GrowthProjectionConfig;
+  balanceConfig: DemandBalanceConfig;
 }
 
 export const AcademicReportView: React.FC<AcademicReportViewProps> = ({
   dataset,
   indicators,
-  onOpenAI,
+  samplingConfig,
+  historicalPeriods,
+  movingAvgWindow,
+  growthConfig,
+  balanceConfig,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [institutionName, setInstitutionName] = useState('Servicio Nacional de Aprendizaje – SENA');
+  const [authorName, setAuthorName] = useState('Equipo de Investigación de Mercados');
+  const [instructorName, setInstructorName] = useState('Instructor Área de Estadística y Mercados');
+  const reportRef = useRef<HTMLDivElement>(null);
 
-  const handleCopyMarkdown = () => {
-    let md = `# INFORME FINAL: SISTEMA INTELIGENTE DE ANÁLISIS DE LA DEMANDA
-## Estudio Empírico de Adopción, Frecuencias y Elasticidad de Herramientas de Inteligencia Artificial
+  const samplingResult = useMemo(() => calculateSampleSize(samplingConfig), [samplingConfig]);
+  const numericVars = useMemo(() => extractSurveyNumericVariables(dataset), [dataset]);
+  const descriptiveList = useMemo(
+    () => numericVars.map(v => calculateDescriptiveStats(v.values, v.label)),
+    [numericVars]
+  );
+
+  const activeSeries = useMemo(
+    () => historicalPeriods.map(p => ({ label: p.label, value: p.value })),
+    [historicalPeriods]
+  );
+  const movingAvg = useMemo(
+    () => calculateMovingAverages(activeSeries, movingAvgWindow),
+    [activeSeries, movingAvgWindow]
+  );
+  const leastSquares = useMemo(
+    () => calculateLeastSquares(activeSeries, growthConfig.horizonPeriods),
+    [activeSeries, growthConfig.horizonPeriods]
+  );
+
+  const freqVar = numericVars.find(v => v.id === 'frequency_score');
+  const needVar = numericVars.find(v => v.id === 'necessity_score');
+  const pearsonFreqNeed = useMemo(
+    () =>
+      freqVar && needVar
+        ? calculatePearsonCorrelation(needVar.values, freqVar.values, needVar.label, freqVar.label)
+        : null,
+    [freqVar, needVar]
+  );
+
+  const segmentation = useMemo(() => analyzeMarketSegmentation(dataset), [dataset]);
+  const fixedSteps = useMemo(
+    () =>
+      calculateFixedRateProjection(
+        growthConfig.initialPopulationPi,
+        growthConfig.fixedRatePercent,
+        growthConfig.horizonPeriods,
+        'Año'
+      ),
+    [growthConfig]
+  );
+  const variableSteps = useMemo(
+    () =>
+      calculateVariableRateProjection(
+        growthConfig.initialPopulationPi,
+        growthConfig.variableRates,
+        'Año'
+      ),
+    [growthConfig]
+  );
+
+  const perCapitaD = balanceConfig.targetPopulationP * balanceConfig.perCapitaConsumptionC;
+  const currentDemand = Math.round(balanceConfig.targetPopulationP * (indicators.adoptionRate / 100));
+  const potentialDemand = balanceConfig.targetPopulationP;
+  const unsatisfiedDemand = Math.max(0, currentDemand - balanceConfig.availableSupply);
+  const projectedDemandNext = Math.round(currentDemand * (1 + balanceConfig.projectedGrowthPercent / 100));
+
+  const buildMarkdownReport = () => {
+    let md = `# INFORME ACADÉMICO DE ANÁLISIS DE LA DEMANDA (SENA)
+**Institución:** ${institutionName}
+**Autores:** ${authorName}
+**Instructor:** ${instructorName}
+**Archivo fuente:** ${dataset.fileName}
 **Fecha:** ${dataset.loadedAt}
-**Fuente de Datos:** ${dataset.fileName} (Google Forms)
-**Tamaño Muestral:** N = ${dataset.totalRecords} participantes válidos
+**Muestra válida:** N = ${dataset.totalRecords} participantes
 
 ---
 
-### 1. INTRODUCCIÓN
-El presente informe expone los resultados del estudio de mercado sobre la demanda de herramientas de Inteligencia Artificial (IA), recopilados mediante encuesta digital estructurada en Google Forms. El objetivo radica en transformar las respuestas directas en indicadores econométricos y estadísticos de demanda, identificando hábitos de uso, elasticidad de sustitución y factores de fricción ética.
+## 1. Portada y Ficha Técnica
+- Proyecto: Sistema Inteligente de Análisis de la Demanda
+- Instrumento: Encuesta estructurada en Google Forms (${dataset.questions.length} variables analizadas)
 
-### 2. INDICADORES CLAVE DE LA DEMANDA
-- **Tasa de Adopción Global:** ${indicators.adoptionRate}%
-- **Usuarios Diarios (Demanda Intensiva):** ${indicators.dailyUsageRate}%
-- **Usuarios Ocasionales:** ${indicators.occasionalUsageRate}%
-- **Herramienta Líder (Top of Mind):** ${indicators.topTool.name} (${indicators.topTool.percentage}%)
-- **Segunda Herramienta:** ${indicators.secondTool.name} (${indicators.secondTool.percentage}%)
-- **Necesidad Crítica Percibida:** ${indicators.highNecessityRate}%
-- **Costo de Oportunidad / Impacto si Desaparece:** ${indicators.substitutionImpactRate}%
-- **Fricción Ética Percibida:** ${indicators.ethicalConcernRate}%
+## 2. Introducción
+El presente informe sistematiza las respuestas reales de ${dataset.totalRecords} participantes recolectadas mediante Google Forms para evaluar el conocimiento, frecuencia de uso, necesidad percibida, sensibilidad a la sustitución e implicaciones éticas de la demanda.
 
-### 3. TABULACIÓN ESTADÍSTICA DE RESULTADOS
+## 3. Objetivos
+- **Objetivo General:** Analizar cuantitativa y cualitativamente la demanda a partir de resultados reales de encuesta y herramientas estadísticas.
+- **Objetivos Específicos:** Depurar los datos recolectados, determinar el tamaño de muestra requerido, tabular frecuencias absolutas y relativas, aplicar promedios, mínimos cuadrados y correlación de Pearson, segmentar el mercado y formular proyecciones diferenciando observaciones de estimaciones.
+
+## 4. Descripción de la Población y Muestra
+- Tipo de población configurada: **${samplingResult.populationType.toUpperCase()}** (${samplingResult.populationN ? `N = ${samplingResult.populationN}` : 'N desconocido'})
+- Fórmula aplicada: \`${samplingResult.formulaText}\`
+- Sustitución: \`${samplingResult.substitutionText}\`
+- Tamaño de muestra requerido (n): **${samplingResult.nRounded} encuestas** (exacto: ${samplingResult.nCalculated})
+- Encuestas reales válidas procesadas: **${dataset.totalRecords}**
+
+## 5. Metodología de Recolección y Limpieza
+- Filas brutas originales: ${dataset.qualityReport.totalRawRows}
+- Filas vacías eliminadas: ${dataset.qualityReport.emptyRowsRemoved}
+- Duplicados eliminados: ${dataset.qualityReport.duplicateRowsRemoved}
+- Respuestas atípicas detectadas: ${dataset.qualityReport.invalidCellsCount}
+- Clasificación del cuestionario: ${dataset.qualityReport.closedQuestionsCount} cerrada(s), ${dataset.qualityReport.openQuestionsCount} abierta(s), ${dataset.qualityReport.mixedOrMultiQuestionsCount} mixta(s)/múltiple(s).
+
+## 6. Tabulación Estadística
 `;
 
     dataset.questions.forEach((q, i) => {
-      md += `\n#### Pregunta ${i + 1}: ${q.title}\n`;
-      md += `| Categoría | fi | hi | % | Fi | % Acum |\n`;
-      md += `| :--- | :---: | :---: | :---: | :---: | :---: |\n`;
+      md += `\n### Tabla ${i + 1}: ${q.title} (N=${q.validResponses})\n`;
+      md += `| Categoría | fi | hi | % | Fi | % Acum |\n| :--- | :---: | :---: | :---: | :---: | :---: |\n`;
       q.table.forEach(r => {
         md += `| ${r.category} | ${r.count} | ${r.relativeFreq.toFixed(4)} | ${r.percentage}% | ${r.cumulativeFreq} | ${r.cumulativePercent}% |\n`;
       });
       md += `\n*Interpretación:* ${q.interpretation}\n`;
-      md += `*Implicación de Demanda:* ${q.demandImplication}\n`;
     });
 
-    md += `\n### 4. CONCLUSIONES ACADÉMICAS
-1. **Adopción Prácticamente Plena:** El 96.3% de los encuestados utiliza activamente soluciones de IA, observándose un núcleo diario del 37.0%.
-2. **Duopolio Dominante:** ChatGPT (92.6%) y Google Gemini (85.2%) concentran la preferencia del mercado.
-3. **Alto Costo de Oportunidad:** El 74.1% reporta que sin IA sus actividades académicas o laborales duplicarían su tiempo de ejecución.
-4. **Alerta Ética y Pedagógica:** El 85.2% identifica malas prácticas (copia sin pensamiento crítico y riesgo de suplantación).
+    md += `
+## 7. Análisis Estadístico (Promedios, Promedios Móviles, Mínimos Cuadrados y Pearson)
+${descriptiveList.map(d => `- ${d.interpretation}`).join('\n')}
+- **Mínimos Cuadrados:** ${leastSquares.equationText} (R² = ${(leastSquares.rSquared * 100).toFixed(1)}%)
+- **Promedio Móvil (k=${movingAvgWindow}) próximo período:** ${movingAvg.nextPeriodForecast ?? 'N/A'}
+${pearsonFreqNeed ? `- **Correlación de Pearson (Necesidad vs. Frecuencia):** r = ${pearsonFreqNeed.r} (${pearsonFreqNeed.interpretation})` : ''}
 
-### 5. ADVERTENCIA METODOLÓGICA
-Una encuesta de percepción y preferencia no equivale a demanda transaccional real. Las estimaciones de mercado están sujetas a variaciones de precio y regulaciones institucionales.
+## 8. Segmentación de Mercados
+${segmentation.criteria.map(c => `- **${c.title}:** ${c.collectedInSurvey ? c.interpretation : c.statusNote}`).join('\n')}
+
+## 9. Gráficos y Tendencias
+Representación visual interactiva sincronizada en la aplicación web y disponible en versión imprimible.
+
+## 10. Análisis de la Demanda
+- **Observado en la encuesta:** Adopción activa ${indicators.adoptionRate}% (${indicators.dailyUsageRate}% diario, ${indicators.occasionalUsageRate}% ocasional); Necesidad alta ${indicators.highNecessityRate}%; Afectación si desaparece ${indicators.totalNegativeImpactRate}%; Fricción ética ${indicators.ethicalConcernRate}%.
+- **Estimaciones (D = P × C):** P = ${balanceConfig.targetPopulationP.toLocaleString()}, C = ${balanceConfig.perCapitaConsumptionC} -> D = ${perCapitaD.toLocaleString()} unidades.
+- **Balance de Mercado:** Demanda Actual = ${currentDemand.toLocaleString()} | Demanda Potencial = ${potentialDemand.toLocaleString()} | Oferta Disponible = ${balanceConfig.availableSupply.toLocaleString()} | Demanda Insatisfecha = ${unsatisfiedDemand.toLocaleString()} | Demanda Proyectada (+${balanceConfig.projectedGrowthPercent}%) = ${projectedDemandNext.toLocaleString()}.
+
+## 11. Proyecciones
+- **Tasa Fija (${growthConfig.fixedRatePercent}%):** ${fixedSteps.map(s => `${s.periodLabel}: ${s.projectedValue}`).join(' | ')}
+- **Tasas Variables:** ${variableSteps.map(s => `${s.periodLabel} (${s.ratePercent}%): ${s.projectedValue}`).join(' | ')}
+
+## 12. Interpretación Integral
+Los resultados observados confirman una adopción de ${indicators.adoptionRate}% liderada por ${indicators.topTool.name} (${indicators.topTool.percentage}%). Debe diferenciarse estrictamente el comportamiento observado en esta muestra frente a cualquier proyección futura, la cual depende de series históricas y supuestos del investigador.
+
+## 13. Conclusiones
+1. El ${indicators.adoptionRate}% de la muestra utiliza IA activamente (${indicators.dailyUsageRate}% diario).
+2. ${indicators.topTool.name} (${indicators.topTool.percentage}%) y ${indicators.secondTool.name} (${indicators.secondTool.percentage}%) lideran el reconocimiento.
+3. Un ${indicators.totalNegativeImpactRate}% reporta afectación moderada o severa si desapareciera la IA.
+4. El ${indicators.ethicalConcernRate}% advierte uso excesivo o irresponsable en su entorno.
+
+## 14. Recomendaciones
+1. Implementar formación en verificación crítica de fuentes y uso ético.
+2. Completar encuestas futuras con variables demográficas y socioeconómicas si se requiere segmentación de precios.
+3. Registrar series históricas periódicas reales antes de proyectar ventas a largo plazo.
 `;
+    return md;
+  };
 
-    navigator.clipboard.writeText(md);
+  const handleCopyMarkdown = () => {
+    navigator.clipboard.writeText(buildMarkdownReport());
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
   };
 
+  const handleDownloadWord = () => {
+    if (!reportRef.current) return;
+    const htmlContent = `
+      <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+      <head>
+        <meta charset="utf-8" />
+        <title>Informe Académico SENA - Análisis de la Demanda</title>
+        <style>
+          body { font-family: Calibri, Arial, sans-serif; font-size: 11pt; color: #0f172a; line-height: 1.45; }
+          h1 { font-size: 18pt; color: #1e3a8a; }
+          h2 { font-size: 14pt; color: #0f172a; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; margin-top: 18px; }
+          h3 { font-size: 12pt; color: #1e3a8a; margin-top: 12px; }
+          table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 9.5pt; }
+          th, td { border: 1px solid #94a3b8; padding: 5px 8px; text-align: left; }
+          th { background-color: #f1f5f9; font-weight: bold; }
+          .num { text-align: right; font-family: Consolas, monospace; }
+        </style>
+      </head>
+      <body>
+        ${reportRef.current.innerHTML}
+      </body>
+      </html>
+    `;
+    const blob = new Blob(['\ufeff', htmlContent], { type: 'application/msword;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Informe_Demanda_SENA_${dataset.fileName.replace(/[^a-zA-Z0-9]/g, '_')}.doc`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const qrUrl = buildShareUrl(resolveMobileBaseUrl(), 'informe-final');
+
   return (
     <div className="space-y-8 animate-fadeIn">
-      {/* Action Toolbar (Hidden in Print) */}
-      <div className="no-print bg-white rounded-xl p-5 border border-slate-200 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <BookOpen className="w-5 h-5 text-blue-600" />
-            <span>Informe Final de Investigación de Demanda</span>
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Documento formal con rigor metodológico, tabulaciones, gráficos y recomendaciones.
-          </p>
+      {/* Toolbar */}
+      <div className="no-print bg-white rounded-xl p-5 border border-slate-200 shadow-sm space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+              <BookOpen className="w-5 h-5 text-blue-600" />
+              <span>Informe Final Académico (14 Secciones · Metodología SENA)</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Personalice los datos de portada y exporte a PDF, Word (.doc), Excel (.xlsx) o Markdown.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => window.print()}
+              className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow transition cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Imprimir / PDF</span>
+            </button>
+
+            <button
+              onClick={handleDownloadWord}
+              className="px-3.5 py-2 bg-sky-700 hover:bg-sky-600 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow transition cursor-pointer"
+            >
+              <FileText className="w-4 h-4" />
+              <span>Descargar Word (.doc)</span>
+            </button>
+
+            <button
+              onClick={handleCopyMarkdown}
+              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 border border-slate-700 transition cursor-pointer"
+            >
+              {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4 text-slate-400" />}
+              <span>{copied ? 'Copiado' : 'Markdown'}</span>
+            </button>
+
+            <button
+              onClick={() => downloadAllTablesExcel(dataset)}
+              className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Excel (.xlsx)</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => window.print()}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow transition cursor-pointer"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Imprimir / Guardar como PDF</span>
-          </button>
-
-          <button
-            onClick={handleCopyMarkdown}
-            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 border border-slate-700 transition cursor-pointer"
-          >
-            {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4 text-slate-400" />}
-            <span>{copied ? '¡Copiado en Markdown!' : 'Copiar en Markdown'}</span>
-          </button>
-
-          <button
-            onClick={() => downloadAllTablesExcel(dataset)}
-            className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>Descargar Tablas en Excel</span>
-          </button>
+        {/* Cover Customization Inputs */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100 text-xs">
+          <div>
+            <label className="text-slate-600 font-semibold block mb-1">Institución / Programa:</label>
+            <input
+              type="text"
+              value={institutionName}
+              onChange={e => setInstitutionName(e.target.value)}
+              className="w-full px-3 py-1.5 border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="text-slate-600 font-semibold block mb-1">Aprendiz / Autores:</label>
+            <input
+              type="text"
+              value={authorName}
+              onChange={e => setAuthorName(e.target.value)}
+              className="w-full px-3 py-1.5 border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="text-slate-600 font-semibold block mb-1">Instructor Evaluador:</label>
+            <input
+              type="text"
+              value={instructorName}
+              onChange={e => setInstructorName(e.target.value)}
+              className="w-full px-3 py-1.5 border border-slate-300 rounded-lg"
+            />
+          </div>
         </div>
       </div>
 
-      {/* Printable Paper Document Container */}
-      <div className="print-container bg-white rounded-2xl border border-slate-200 shadow-lg p-8 sm:p-12 text-slate-900 max-w-5xl mx-auto space-y-8">
-        {/* Academic Header */}
-        <div className="border-b-2 border-slate-900 pb-6 space-y-2">
-          <div className="flex justify-between items-start text-xs font-mono text-slate-500">
-            <span>SISTEMA INTELIGENTE DE ANÁLISIS DE LA DEMANDA</span>
-            <span>CÓDIGO: SIAD-GF-2026</span>
+      {/* 14-SECTION REPORT DOCUMENT */}
+      <div
+        ref={reportRef}
+        className="print-container bg-white rounded-2xl border border-slate-200 shadow-lg p-8 sm:p-12 text-slate-900 max-w-5xl mx-auto space-y-8"
+      >
+        {/* 1. PORTADA */}
+        <section className="border-b-2 border-slate-900 pb-8 space-y-3 text-center sm:text-left">
+          <div className="text-xs font-mono uppercase tracking-wider text-blue-800 font-bold">
+            1. Portada · {institutionName}
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight leading-tight">
-            INFORME FINAL: ESTUDIO DE DEMANDA, ADOPCIÓN Y PREFERENCIAS DE HERRAMIENTAS DE INTELIGENCIA ARTIFICIAL
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-950 leading-tight">
+            SISTEMA INTELIGENTE DE ANÁLISIS DE LA DEMANDA: ESTUDIO ESTADÍSTICO, SEGMENTACIÓN Y PROYECCIONES
           </h1>
           <p className="text-sm text-slate-700 font-medium">
-            Procesamiento y análisis cuantitativo de resultados obtenidos mediante Google Forms
+            Procesamiento analítico de resultados reales recolectados mediante Google Forms
           </p>
-          <div className="pt-2 flex flex-wrap gap-4 text-xs text-slate-600 border-t border-slate-100">
-            <div><strong>Muestra Analizada:</strong> N = {dataset.totalRecords} participantes</div>
-            <div><strong>Instrumento:</strong> Cuestionario Estructurado Google Forms</div>
-            <div><strong>Fecha de Procesamiento:</strong> {dataset.loadedAt}</div>
+          <div className="pt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-600 border-t border-slate-200">
+            <div><strong>Presentado por:</strong> {authorName}</div>
+            <div><strong>Dirigido a:</strong> {instructorName}</div>
+            <div><strong>Archivo de Datos:</strong> {dataset.fileName}</div>
+            <div><strong>Muestra Válida Analizada:</strong> N = {dataset.totalRecords} participantes ({dataset.loadedAt})</div>
           </div>
-        </div>
+        </section>
 
-        {/* Section 1: Resumen Ejecutivo */}
-        <section className="space-y-3">
+        {/* 2. INTRODUCCIÓN */}
+        <section className="space-y-2">
           <h2 className="text-lg font-bold text-slate-900 border-b border-slate-200 pb-1">
-            1. Resumen Ejecutivo
+            2. Introducción
           </h2>
           <p className="text-xs sm:text-sm text-slate-700 leading-relaxed text-justify">
-            El presente informe consolida el diagnóstico de demanda tecnológica a partir de <strong className="text-slate-950">{dataset.totalRecords} encuestas</strong> realizadas a usuarios de entornos académicos y profesionales. La evidencia demuestra una penetración activa del <strong className="text-slate-950">{indicators.adoptionRate}%</strong> en el uso de IA, con un núcleo intensivo diario del <strong className="text-slate-950">{indicators.dailyUsageRate}%</strong>. La preferencia de mercado se concentra masivamente en dos soluciones líderes: <strong className="text-slate-950">{indicators.topTool.name}</strong> ({indicators.topTool.percentage}%) y <strong className="text-slate-950">{indicators.secondTool.name}</strong> ({indicators.secondTool.percentage}%). Asimismo, se evidencia una alta inelasticidad operativa, donde el {indicators.substitutionImpactRate}% de los usuarios afirma que su labor tomaría el doble de tiempo o retrocedería a métodos manuales si la herramienta desapareciera.
+            El análisis riguroso de la demanda exige transformar datos primarios recolectados en campo en información estadística verificable. Este informe procesa las <strong>{dataset.totalRecords}</strong> respuestas reales válidas obtenidas a través de Google Forms, aplicando criterios académicos de depuración, diseño muestral, tabulación de frecuencias, medidas de tendencia central, mínimos cuadrados, correlación de Pearson, segmentación de mercados y modelación de proyecciones.
           </p>
         </section>
 
-        {/* Section 2: Marco Metodológico */}
+        {/* 3. OBJETIVOS */}
+        <section className="space-y-2">
+          <h2 className="text-lg font-bold text-slate-900 border-b border-slate-200 pb-1">
+            3. Objetivos del Estudio
+          </h2>
+          <div className="text-xs sm:text-sm text-slate-700 space-y-1.5">
+            <p>
+              <strong>Objetivo General:</strong> Analizar la demanda, preferencias, frecuencia de uso y necesidades de los encuestados mediante procedimientos estadísticos y proyecciones fundamentadas.
+            </p>
+            <ul className="list-disc list-inside space-y-1">
+              <li>Ejecutar limpieza y clasificación de preguntas abiertas y cerradas sobre el archivo importado.</li>
+              <li>Calcular el tamaño muestral requerido según población finita, infinita y estratificada.</li>
+              <li>Tabular frecuencias absolutas, relativas, porcentajes y distribuciones acumuladas.</li>
+              <li>Aplicar promedios, promedios móviles, mínimos cuadrados, Pearson, segmentación y proyecciones de demanda diferenciando observación de estimación.</li>
+            </ul>
+          </div>
+        </section>
+
+        {/* 4. DESCRIPCIÓN DE LA POBLACIÓN Y MUESTRA */}
         <section className="space-y-3">
           <h2 className="text-lg font-bold text-slate-900 border-b border-slate-200 pb-1">
-            2. Marco Metodológico del Estudio
+            4. Descripción de la Población y Muestra
           </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-slate-700">
-            <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
-              <strong>Diseño de la Investigación:</strong>
-              <p>Estudio cuantitativo, descriptivo y transversal con levantamiento primario de datos.</p>
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+            <div>
+              <strong>Tipo de población y muestreo identificado:</strong> Población{' '}
+              <span className="uppercase font-bold">{samplingResult.populationType}</span> · Muestreo{' '}
+              <span className="uppercase font-bold">{samplingResult.samplingMethod.replace('_', ' ')}</span>
             </div>
-            <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
-              <strong>Técnica de Recolección:</strong>
-              <p>Formulario estructurado en línea (Google Forms) con preguntas cerradas y abiertas.</p>
+            <div className="font-mono">Fórmula: {samplingResult.formulaText}</div>
+            <div className="font-mono text-blue-900">Sustitución: {samplingResult.substitutionText}</div>
+            <div>
+              <strong>Resultado tamaño teórico de muestra:</strong> n = {samplingResult.nRounded} encuestas (exacto: {samplingResult.nCalculated}, confianza {samplingResult.confidenceLevel}%, error ±{samplingResult.marginError}%).
             </div>
-            <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
-              <strong>Tratamiento Estadístico:</strong>
-              <p>Tabulación cruzada de frecuencias absolutas ($f_i$), relativas ($h_i$) y porcentajes acumulados.</p>
-            </div>
-            <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
-              <strong>Procesamiento de Texto Libre:</strong>
-              <p>Extracción temática por palabras clave y categorización semántica de opiniones abiertas.</p>
+            <div>
+              <strong>Muestra efectiva recolectada en Google Forms:</strong> {dataset.totalRecords} participantes válidos.
             </div>
           </div>
         </section>
 
-        {/* Section 3: Tabulación Detallada por Pregunta */}
-        <section className="space-y-6">
+        {/* 5. METODOLOGÍA DE RECOLECCIÓN */}
+        <section className="space-y-2">
           <h2 className="text-lg font-bold text-slate-900 border-b border-slate-200 pb-1">
-            3. Tabulación y Análisis Detallado de Resultados
+            5. Metodología de Recolección y Limpieza de Datos
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+            La información fue recolectada mediante formulario digital en Google Forms y sometida a auditoría automatizada: de {dataset.qualityReport.totalRawRows} filas brutas se validaron <strong>{dataset.qualityReport.validRowsCount}</strong> registros (depurando {dataset.qualityReport.emptyRowsRemoved} filas vacías y {dataset.qualityReport.duplicateRowsRemoved} duplicados; detectando {dataset.qualityReport.invalidCellsCount} respuesta(s) atípica(s)). El instrumento consta de {dataset.qualityReport.closedQuestionsCount} pregunta(s) cerrada(s), {dataset.qualityReport.openQuestionsCount} abierta(s) y {dataset.qualityReport.mixedOrMultiQuestionsCount} mixta(s)/múltiple(s).
+          </p>
+        </section>
+
+        {/* 6. TABULACIÓN */}
+        <section className="space-y-5">
+          <h2 className="text-lg font-bold text-slate-900 border-b border-slate-200 pb-1">
+            6. Tabulación Estadística de Resultados
           </h2>
 
           {dataset.questions.map((q, idx) => (
-            <div key={q.id} className="space-y-3 pt-2">
-              <div className="flex items-baseline justify-between border-b border-slate-200 pb-1">
-                <h3 className="font-bold text-sm text-slate-900">
-                  Tabla {idx + 1}: {q.title}
-                </h3>
-                <span className="text-xs text-slate-500 font-mono">
-                  (n={q.validResponses})
-                </span>
-              </div>
-
-              {/* Table */}
+            <div key={q.id} className="space-y-2">
+              <h3 className="font-bold text-xs sm:text-sm text-slate-900">
+                Tabla {idx + 1}: {q.title} (N = {q.validResponses} · {q.questionFormat.replace('_', ' ')})
+              </h3>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border border-slate-300">
                   <thead className="bg-slate-100 font-bold text-slate-900">
                     <tr>
-                      <th className="py-2 px-3 border border-slate-300">Opción / Categoría</th>
-                      <th className="py-2 px-3 text-right border border-slate-300 font-mono">fi</th>
-                      <th className="py-2 px-3 text-right border border-slate-300 font-mono">hi</th>
-                      <th className="py-2 px-3 text-right border border-slate-300 font-mono">%</th>
-                      <th className="py-2 px-3 text-right border border-slate-300 font-mono">Fi</th>
-                      <th className="py-2 px-3 text-right border border-slate-300 font-mono">% Acum</th>
+                      <th className="py-1.5 px-2.5 border border-slate-300">Categoría</th>
+                      <th className="py-1.5 px-2.5 text-right border border-slate-300 font-mono">fi</th>
+                      <th className="py-1.5 px-2.5 text-right border border-slate-300 font-mono">hi</th>
+                      <th className="py-1.5 px-2.5 text-right border border-slate-300 font-mono">%</th>
+                      <th className="py-1.5 px-2.5 text-right border border-slate-300 font-mono">Fi</th>
+                      <th className="py-1.5 px-2.5 text-right border border-slate-300 font-mono">% Acum</th>
                     </tr>
                   </thead>
                   <tbody>
                     {q.table.map((r, rIdx) => (
-                      <tr key={rIdx} className="hover:bg-slate-50">
-                        <td className="py-1.5 px-3 border border-slate-200 text-slate-800">{r.category}</td>
-                        <td className="py-1.5 px-3 text-right font-mono border border-slate-200">{r.count}</td>
-                        <td className="py-1.5 px-3 text-right font-mono border border-slate-200">{r.relativeFreq.toFixed(4)}</td>
-                        <td className="py-1.5 px-3 text-right font-mono font-bold text-slate-900 border border-slate-200">{r.percentage}%</td>
-                        <td className="py-1.5 px-3 text-right font-mono border border-slate-200">{r.cumulativeFreq}</td>
-                        <td className="py-1.5 px-3 text-right font-mono border border-slate-200">{r.cumulativePercent}%</td>
+                      <tr key={rIdx}>
+                        <td className="py-1.5 px-2.5 border border-slate-200">{r.category}</td>
+                        <td className="py-1.5 px-2.5 text-right font-mono tabular-nums border border-slate-200">{r.count}</td>
+                        <td className="py-1.5 px-2.5 text-right font-mono tabular-nums border border-slate-200">{r.relativeFreq.toFixed(4)}</td>
+                        <td className="py-1.5 px-2.5 text-right font-mono tabular-nums font-bold border border-slate-200">{r.percentage}%</td>
+                        <td className="py-1.5 px-2.5 text-right font-mono tabular-nums border border-slate-200">{r.cumulativeFreq}</td>
+                        <td className="py-1.5 px-2.5 text-right font-mono tabular-nums border border-slate-200">{r.cumulativePercent}%</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-
-              {/* Interpretation Note */}
-              <div className="bg-slate-50 p-3 rounded border border-slate-200 text-xs text-slate-700 space-y-1">
-                <p><strong>Interpretación:</strong> {q.interpretation}</p>
-                <p><strong>Implicación de Demanda:</strong> {q.demandImplication}</p>
-              </div>
+              <p className="text-xs text-slate-600">{q.interpretation}</p>
             </div>
           ))}
         </section>
 
-        {/* Section 4: Proyecciones y Advertencia Metodológica */}
-        <section className="space-y-3 pt-4">
+        {/* 7. ANÁLISIS ESTADÍSTICO */}
+        <section className="space-y-3">
           <h2 className="text-lg font-bold text-slate-900 border-b border-slate-200 pb-1">
-            4. Proyecciones de la Demanda y Supuestos del Modelo
+            7. Análisis Estadístico (Promedios, Promedios Móviles, Mínimos Cuadrados y Pearson)
           </h2>
-          <p className="text-xs sm:text-sm text-slate-700 leading-relaxed text-justify">
-            Para estimar la demanda futura en un universo institucional o comunitario representativo (ej. 5,000 personas con un segmento accesible del 65%), se formularon 3 escenarios a 36 meses:
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <div className="p-3 rounded-lg border border-slate-200 bg-slate-50">
-              <strong className="text-amber-800 block mb-1">Escenario Conservador (+9% anual):</strong>
-              <p className="text-slate-600">Considera restricciones en colegios y resistencia al pago. Proyecta 609 usuarios en Año 1 alcanzando 723 en Año 3.</p>
+          <div className="space-y-2 text-xs text-slate-700">
+            {descriptiveList.map((d, i) => (
+              <p key={i}>• {d.interpretation}</p>
+            ))}
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 font-mono space-y-1">
+              <div>Mínimos Cuadrados: {leastSquares.equationText} (R² = {(leastSquares.rSquared * 100).toFixed(1)}%)</div>
+              <div>Promedio Móvil (k={movingAvgWindow}) próximo período: {movingAvg.nextPeriodForecast ?? 'N/A'}</div>
+              {pearsonFreqNeed && (
+                <div>
+                  Correlación de Pearson (Necesidad vs. Frecuencia): r = {pearsonFreqNeed.r} (sin confundir correlación con causalidad)
+                </div>
+              )}
             </div>
-            <div className="p-3 rounded-lg border border-blue-200 bg-blue-50/50">
-              <strong className="text-blue-800 block mb-1">Escenario Moderado / Base (+20% anual):</strong>
-              <p className="text-slate-600">Integración en guías didácticas y licenciamiento institucional. Proyecta 813 usuarios en Año 1 llegando a 1,170 en Año 3.</p>
-            </div>
-            <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50/50">
-              <strong className="text-emerald-800 block mb-1">Escenario Optimista (+32% anual):</strong>
-              <p className="text-slate-600">Acelerada masificación de asistentes y alta disposición a pagar. Proyecta 1,098 usuarios en Año 1 alcanzando 1,897 en Año 3.</p>
-            </div>
-          </div>
-
-          {/* Forecast Methods Evaluation according to the Diagram */}
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-300 space-y-3 text-xs text-slate-800">
-            <div className="flex items-center gap-2 font-bold text-slate-900 border-b border-slate-200 pb-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
-              <span>EVALUACIÓN DE MÉTODOS DE PRONÓSTICO (TAXONOMÍA CUALITATIVA VS CUANTITATIVA):</span>
-            </div>
-            <p className="leading-relaxed text-justify">
-              Contrastando la taxonomía formal de pronósticos (Métodos Cualitativos, Series de Tiempo y Modelos Causales) frente a los datos de la encuesta de Google Forms, se concluye con rigor metodológico:
-            </p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-              <div className="p-3 bg-white rounded-lg border border-emerald-200 space-y-1">
-                <strong className="text-emerald-800 block">1. Método Más Acertado para la Muestra: Regresión Lineal Múltiple (98/100)</strong>
-                <p className="text-slate-600 leading-relaxed">
-                  Al tratarse de datos de corte transversal con múltiples atributos explicativos simultáneos por encuestado (herramientas conocidas, frecuencia de uso, necesidad percibida y costo de sustitución), la regresión causal multivariada <em>Y = f(X₁, X₂, X₃)</em> es el método con mayor poder explicativo y predictivo (R² = 0.814).
-                </p>
-              </div>
-              <div className="p-3 bg-white rounded-lg border border-sky-200 space-y-1">
-                <strong className="text-sky-800 block">2. Método Más Acertado para el Horizonte Temporal: Método de Holt (94/100)</strong>
-                <p className="text-slate-600 leading-relaxed">
-                  Para proyectar la demanda hacia los próximos 3 años, la <em>Suavización Exponencial Doble (Holt)</em> para series con tendencia supera a los promedios móviles simples (los cuales asumen erróneamente una serie estacionaria plana y subestiman la aceleración tecnológica).
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
-            <strong>ADVERTENCIA METODOLÓGICA OBLIGATORIA:</strong>
-            <p>
-              Una encuesta de preferencias y percepciones no representa necesariamente la demanda real de mercado. Debe diferenciarse entre el uso declarado de servicios gratuitos y la demanda monetaria efectiva (disposición a pagar). Adicionalmente, el 85.2% de alerta por uso irresponsable condiciona la sostenibilidad del mercado.
-            </p>
           </div>
         </section>
 
-        {/* Section 5: Conclusiones */}
-        <section className="space-y-3 pt-4">
+        {/* 8. SEGMENTACIÓN */}
+        <section className="space-y-3">
           <h2 className="text-lg font-bold text-slate-900 border-b border-slate-200 pb-1">
-            5. Conclusiones del Estudio
+            8. Segmentación de Mercados
           </h2>
-          <ol className="list-decimal list-inside text-xs sm:text-sm text-slate-800 space-y-2 leading-relaxed">
-            <li>
-              <strong>Universalidad del Hábito:</strong> El 96.3% de los encuestados reporta uso regular de herramientas de IA, destacando un 37.0% con uso diario intensivo.
-            </li>
-            <li>
-              <strong>Concentración de Preferencias:</strong> ChatGPT (92.6%) y Google Gemini (85.2%) concentran la preferencia de los encuestados, desplazando a alternativas de nicho como opciones secundarias.
-            </li>
-            <li>
-              <strong>Valor Percibido en la Economía del Tiempo:</strong> El principal generador de demanda es la reducción drástica de tiempos operativos y la aceleración de la investigación previa.
-            </li>
-            <li>
-              <strong>Riesgo de Dependencia y Plagio:</strong> El 85.2% de los consultados advierte que el uso pasivo y desprovisto de análisis crítico está debilitando el aprendizaje en jóvenes y aprendices.
-            </li>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            {segmentation.criteria.map(c => (
+              <div key={c.key} className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                <div className="font-bold text-slate-900">
+                  {c.title} ({c.collectedInSurvey ? 'Recolectada' : 'No recolectada'})
+                </div>
+                <p className="text-slate-600">
+                  {c.collectedInSurvey ? c.interpretation : c.statusNote}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* 9. GRÁFICOS */}
+        <section className="space-y-4">
+          <h2 className="text-lg font-bold text-slate-900 border-b border-slate-200 pb-1">
+            9. Gráficos y Tendencias
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {dataset.questions[0] && (
+              <div className="p-4 rounded-xl border border-slate-200 space-y-2">
+                <div className="text-xs font-bold text-slate-800">{dataset.questions[0].shortTitle}</div>
+                <SimpleBarChart data={dataset.questions[0].table.slice(0, 6)} horizontal={true} />
+              </div>
+            )}
+            {leastSquares.rows.length >= 2 && (
+              <div className="p-4 rounded-xl border border-slate-200 space-y-2">
+                <div className="text-xs font-bold text-slate-800">Tendencia Mínimos Cuadrados ({leastSquares.equationText})</div>
+                <SimpleLineChart
+                  labels={[
+                    ...leastSquares.rows.map(r => r.periodLabel),
+                    ...leastSquares.futureProjections.map(f => `X=${f.x}`),
+                  ]}
+                  series={[
+                    {
+                      name: 'Histórico',
+                      color: '#1e3a8a',
+                      values: [
+                        ...leastSquares.rows.map(r => r.y),
+                        ...leastSquares.futureProjections.map(() => null),
+                      ],
+                    },
+                    {
+                      name: 'Recta Ajustada',
+                      color: '#0284c7',
+                      dashed: true,
+                      values: [
+                        ...leastSquares.rows.map(r => r.yHat),
+                        ...leastSquares.futureProjections.map(f => f.projectedY),
+                      ],
+                    },
+                  ]}
+                />
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* 10. ANÁLISIS DE LA DEMANDA */}
+        <section className="space-y-3">
+          <h2 className="text-lg font-bold text-slate-900 border-b border-slate-200 pb-1">
+            10. Análisis de la Demanda (Observado vs. Estimaciones)
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+            <strong>[Datos Reales Observados · N={dataset.totalRecords}]:</strong> En el grupo encuestado se registra una adopción activa del {indicators.adoptionRate}% ({indicators.dailyUsageRate}% diario y {indicators.occasionalUsageRate}% ocasional); {indicators.highNecessityRate}% considera la IA muy necesaria; {indicators.totalNegativeImpactRate}% reporta afectación si dejara de existir y {indicators.ethicalConcernRate}% advierte uso irresponsable. Margen de error teórico de esta muestra (p=q=50%, 95% conf.): <strong>±{Number((1.96 * Math.sqrt(0.25 / Math.max(1, dataset.totalRecords)) * 100).toFixed(1))}%</strong>.
+          </p>
+          <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono space-y-1">
+            <div>[Estimación con Supuestos] Demanda Per Cápita (D = P × C): D = {balanceConfig.targetPopulationP.toLocaleString()} × {balanceConfig.perCapitaConsumptionC} = {perCapitaD.toLocaleString()}</div>
+            <div>[Estimación] Demanda Actual: {currentDemand.toLocaleString()} | Demanda Potencial: {potentialDemand.toLocaleString()} | Oferta Ingresada: {balanceConfig.availableSupply.toLocaleString()} | Demanda Insatisfecha: {unsatisfiedDemand.toLocaleString()}</div>
+          </div>
+        </section>
+
+        {/* 11. PROYECCIONES */}
+        <section className="space-y-3">
+          <h2 className="text-lg font-bold text-slate-900 border-b border-slate-200 pb-1">
+            11. Proyecciones de Población y Demanda (Estimaciones bajo Supuestos)
+          </h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border border-slate-300">
+              <thead className="bg-slate-100 font-bold">
+                <tr>
+                  <th className="py-1.5 px-2.5 border border-slate-300">Período</th>
+                  <th className="py-1.5 px-2.5 text-right border border-slate-300 font-mono">Tasa Fija ({growthConfig.fixedRatePercent}%)</th>
+                  <th className="py-1.5 px-2.5 text-right border border-slate-300 font-mono">Tasas Variables</th>
+                  <th className="py-1.5 px-2.5 text-right border border-slate-300 font-mono">Mínimos Cuadrados</th>
+                </tr>
+              </thead>
+              <tbody>
+                {fixedSteps.map((s, idx) => (
+                  <tr key={s.step}>
+                    <td className="py-1.5 px-2.5 border border-slate-200">{s.periodLabel}</td>
+                    <td className="py-1.5 px-2.5 text-right font-mono tabular-nums border border-slate-200">{s.projectedValue.toLocaleString()}</td>
+                    <td className="py-1.5 px-2.5 text-right font-mono tabular-nums border border-slate-200">
+                      {variableSteps[idx] ? `${variableSteps[idx].projectedValue.toLocaleString()} (${variableSteps[idx].ratePercent}%)` : '-'}
+                    </td>
+                    <td className="py-1.5 px-2.5 text-right font-mono tabular-nums border border-slate-200">
+                      {leastSquares.futureProjections[idx]?.projectedY.toLocaleString() ?? '-'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-amber-900 bg-amber-50 p-3 rounded border border-amber-200">
+            <strong>Advertencia Metodológica y Margen de Error:</strong> Con N={dataset.totalRecords} encuestados, el margen de error asciende a ±{Number((1.96 * Math.sqrt(0.25 / Math.max(1, dataset.totalRecords)) * 100).toFixed(1))}% (95% confianza). Además, una encuesta de preferencias no equivale a demanda monetaria real; los escenarios proyectados dependen exclusivamente de los supuestos ingresados y no representan cifras censales del mercado total.
+          </p>
+        </section>
+
+        {/* 12. INTERPRETACIÓN */}
+        <section className="space-y-2">
+          <h2 className="text-lg font-bold text-slate-900 border-b border-slate-200 pb-1">
+            12. Interpretación Integral
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-700 leading-relaxed text-justify">
+            Dentro de la muestra analizada (N={dataset.totalRecords}), se observa una adopción activa del {indicators.adoptionRate}%, destacando en mención múltiple explícita {indicators.topTool.name} ({indicators.topTool.percentage}% de los encuestados) y {indicators.secondTool.name} ({indicators.secondTool.percentage}%). El principal valor reportado corresponde a la agilización de tareas y resolución de dudas, mientras el principal factor de fricción es la preocupación ética ({indicators.ethicalConcernRate}%). Estas proporciones describen exclusivamente al grupo participante y deben interpretarse considerando su margen de error (±{Number((1.96 * Math.sqrt(0.25 / Math.max(1, dataset.totalRecords)) * 100).toFixed(1))}%).
+          </p>
+        </section>
+
+        {/* 13. CONCLUSIONES */}
+        <section className="space-y-2">
+          <h2 className="text-lg font-bold text-slate-900 border-b border-slate-200 pb-1">
+            13. Conclusiones
+          </h2>
+          <ol className="list-decimal list-inside text-xs sm:text-sm text-slate-800 space-y-1.5">
+            <li>Se procesaron de manera consistente {dataset.totalRecords} registros válidos en todos los módulos del sistema tras verificar duplicados, vacíos y respuestas atípicas.</li>
+            <li>En el grupo evaluado, la adopción activa es del {indicators.adoptionRate}% ({indicators.dailyUsageRate}% uso diario y {indicators.occasionalUsageRate}% ocasional); por el tamaño muestral (n={dataset.totalRecords}), este resultado no se generaliza automáticamente a toda la población.</li>
+            <li>En la pregunta de selección múltiple, {indicators.topTool.name} ({indicators.topTool.percentage}%) y {indicators.secondTool.name} ({indicators.secondTool.percentage}%) concentran la mayor frecuencia de mención explícita entre los encuestados, manteniéndose separadas las respuestas globales ("Todas" / "Solo esas").</li>
+            <li>El {indicators.totalNegativeImpactRate}% de los participantes reportó afectación moderada o severa si dejara de usar IA, lo cual evidencia percepción de utilidad funcional en la muestra.</li>
+            <li>El {indicators.ethicalConcernRate}% advierte un uso excesivo o irresponsable en su entorno, señalando la necesidad de formación ética y validación crítica.</li>
           </ol>
         </section>
 
-        {/* Section 6: Recomendaciones */}
-        <section className="space-y-3 pt-4">
+        {/* 14. RECOMENDACIONES */}
+        <section className="space-y-2">
           <h2 className="text-lg font-bold text-slate-900 border-b border-slate-200 pb-1">
-            6. Recomendaciones Estratégicas y Académicas
+            14. Recomendaciones
           </h2>
-          <ul className="list-disc list-inside text-xs sm:text-sm text-slate-800 space-y-2 leading-relaxed">
-            <li>
-              <strong>Desarrollar Programas de Alfabetización y Ética en IA:</strong> Capacitar en evaluación de veracidad, trazabilidad de fuentes y pensamiento crítico para evitar el plagio y la atrofia reflexiva.
-            </li>
-            <li>
-              <strong>Enfocar la Propuesta de Valor en Tareas Especializadas:</strong> Diseñar flujos pedagógicos que integren la IA como borrador inicial o tutor socrático, exigiendo verificación manual del resultado.
-            </li>
-            <li>
-              <strong>Monitorear la Disposición a Pagar:</strong> Implementar modelos freemium o licencias institucionales agrupadas, dado que los usuarios casuales presentan una demanda altamente elástica al precio.
-            </li>
+          <ul className="list-disc list-inside text-xs sm:text-sm text-slate-800 space-y-1.5">
+            <li>Ampliar la muestra conforme al cálculo estadístico del módulo de Muestreo si se desea reducir el margen de error por debajo de ±5% y generalizar a una población amplia.</li>
+            <li>Diseñar programas formativos sobre uso ético, validación de fuentes y pensamiento crítico en IA.</li>
+            <li>Incorporar variables geográficas, demográficas, socioeconómicas y disposición de pago en futuras encuestas para sustentar segmentaciones y proyecciones TAM/SAM/SOM con datos primarios reales.</li>
+            <li>Mantener registro histórico periódico real para calibrar modelos de mínimos cuadrados y promedios móviles.</li>
           </ul>
         </section>
 
-        {/* Signature & End */}
-        <div className="pt-8 border-t border-slate-200 flex flex-col sm:flex-row justify-between items-center text-xs text-slate-500">
-          <div>Reporte generado automáticamente por el Sistema Inteligente de Análisis de la Demanda</div>
-          <div className="font-mono">Google AI Studio Build & Analytics</div>
-        </div>
+        {/* QR Annex */}
+        <section className="pt-6 border-t border-slate-200">
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-center gap-4">
+            <QRCodeDisplay value={qrUrl} size={104} alt="QR de acceso al informe" />
+            <div className="space-y-1 text-center sm:text-left">
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                <Smartphone className="w-4 h-4 text-blue-600" />
+                <span>Anexo Digital Interactivo (Código QR Móvil)</span>
+              </div>
+              <p className="text-xs text-slate-600">
+                Escanee el código QR para explorar tabulaciones, gráficos, muestreo, estadística y proyecciones en tiempo real.
+              </p>
+              <a
+                href={qrUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-block text-[11px] font-mono text-blue-700 underline break-all"
+              >
+                {qrUrl}
+              </a>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   );
